@@ -1,0 +1,35 @@
+# BreakMetrics | 霹雳量化
+
+Breaking 练习视频工作台。第一版支持固定机位托马斯：导入视频 → MediaPipe 提取 → 原画面与 2D 骨架同步回看 → 手动记录起步、接圈。不是打分器。
+
+## 本机运行
+
+需要 Python 3.12、Node.js 22.12+，以及当前 Chrome 或 Edge。下载 [MediaPipe Pose Landmarker Lite 模型](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task)，放入 `models/pose_landmarker_lite.task`。设备运行时不访问模型下载站；模型不随代码分发。
+
+```sh
+python -m venv .venv
+# Windows (PowerShell): .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv/bin/python -m pip install -r requirements.txt
+npm --prefix frontend ci
+npm --prefix frontend run build
+npm run dev
+```
+
+打开 `http://127.0.0.1:8765/`，点击“导入视频”。默认只绑定 loopback；不是多人服务。如视频中有路人，框选舞者活动范围并重新分析。标记随片段保存在本机，刷新后可重新定位。
+
+## 架构
+
+- `frontend/`：React + TypeScript + Vite。React 管片段、处理进度和标记；浏览器 `requestVideoFrameCallback` 用实际呈现的帧时间刷新 Canvas。拖动和跳转取目标真实帧区间，不使用平均 FPS 推算。
+- `backend/`：Python 本地 HTTP API，单工作线程处理，文件存储，无数据库。PyAV 解码并写无音轨 H.264 播放副本；MediaPipe Pose Landmarker Lite CPU 输出 33 点。浏览前校验播放副本的每一帧时间与姿态表相同。媒体接口支持 HTTP Range。
+- `runtime/`：用户视频、播放副本、姿态与标记，Git 忽略。应用不向互联网发送素材。私有数据与模型权重均不纳入发布。
+
+## 边界
+
+首版最多 150 MB 和 3 分钟，优先横屏正面、全身入镜；带旋转元数据的视频需先导出为正常方向。播放副本暂为静音。低置信点不绘制，不自动推断触地。全画面有旁人时不能保证始终锁定同一人，建议使用选区。当前作业不支持自动评分、指标推荐、历史对比；未在 Windows 本机完成端到端验收。
+
+## 回归
+
+```sh
+node --test tests/timeline.test.mjs
+python -m unittest discover -s tests
+```

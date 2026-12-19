@@ -1,0 +1,12 @@
+runtime/
+models/*.task
+frontend/node_modules/
+frontend/dist/
+__pycache__/
+*.pyc
+.venv/
+.env
+*.mp4
+*.mov
+*.webm
+*.zip
