@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "clipId": null,
+  "poseRunId": null,
+  "camera": "fixed-front",
+  "mirror": "unknown",
+  "athleteId": null,
+  "markerFrameIndexBase": 0,
+  "attempts": [
+    {
+      "id": "A01",
+      "direction": "unknown",
+      "startFrame": null,
+      "endFrame": null,
+      "events": [],
+      "connections": [],
+      "reviews": []
+    }
+  ],
+  "contract": {
+    "eventFields": ["kind", "side", "frameLo", "frameHi", "status", "reviewer", "note"],
+    "eventKinds": ["sweep_start", "initial_support", "hand_contact_candidate", "effective_catch", "visible_stop"],
+    "eventStatus": ["confirmed", "uncertain", "occluded", "not_observed", "not_occurred", "clipped"],
+    "connectionFields": ["startEvent", "endEvent", "result", "continuationEvidenceFrame"],
+    "connectionResult": ["continued", "failed", "unobservable", "clipped"],
+    "reviewFields": ["reviewer", "stage", "criterion", "grade", "supportingFrameRanges", "reason"],
+    "grades": [0, 1, 2, null]
+  }
+}
