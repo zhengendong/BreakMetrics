@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {api,type Job,type Marker,type Point,type Pose} from './api';
 import {frameAt,seekTime,visible} from './timeline';
 import './studio.css';
+import {AnalysisPanel} from './AnalysisPanel';
 
 const edges=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[24,26],[25,27],[26,28],[27,29],[28,30],[29,31],[30,32],[27,31],[28,32]];
 const left=new Set([11,13,15,23,25,27,29,31]);
@@ -101,7 +102,7 @@ function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void
       <section className="box"><h2>分析对象</h2><p>{job.roi?'已在选区内推理。':'默认识别单人。如果有人经过，可框选舞者活动范围后重新分析。'}</p>
         <div className="row"><button onClick={()=>{v.current?.pause();setEd(!ed);setROI(null)}}>{ed?'取消框选':'框选分析区域'}</button>{ed&&<button className="primary" disabled={!roi} onClick={()=>void apply()}>重新分析</button>}</div>
       </section>
-      <section className="box"><h2>动作分析</h2><p>起步与接圈分开复盘。暂不自动评分，不用遮挡帧推断触地。</p><p className="empty">指标与建议尚未接入</p></section>
+      <AnalysisPanel clipId={job.id} pose={pose} markers={markers} onSeek={seek}/>
       {err&&<p role="alert" className="warning">{err}</p>}
     </aside>
   </div>;

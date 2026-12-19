@@ -11,6 +11,7 @@ import threading
 from urllib.parse import unquote,urlsplit
 from uuid import uuid4
 from .pose import process
+from .analysis import empty_report
 
 ROOT=Path(__file__).resolve().parents[1]
 DIST=ROOT/"frontend"/"dist"
@@ -100,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(block);count-=len(block)
         except (BrokenPipeError,ConnectionResetError):pass
     def job(self,path):
-        m=re.fullmatch(r"/api/clips/([a-f0-9]{32})(?:/(pose|video|markers|crop))?",path)
+        m=re.fullmatch(r"/api/clips/([a-f0-9]{32})(?:/(pose|video|markers|crop|analysis))?",path)
         if m:
             p=self.server.store.root/m[1]
             if (p/"job.json").is_file():return p,m[2]
@@ -117,6 +118,7 @@ class Handler(BaseHTTPRequestHandler):
             if part is None:return self.reply(load(p/"job.json"))
             if part=="markers":return self.reply(load(p/"markers.json") if (p/"markers.json").exists() else [])
             if load(p/"job.json")["status"]!="ready":return self.reply({"error":"视频尚未就绪"},409)
+            if part=="analysis":return self.reply(empty_report(p.name))
             if part=="pose":return self.file(p/"pose.json","application/json")
             if part=="video":return self.file(p/"play.mp4","video/mp4")
         if path=="/":return self.file(DIST/"index.html","text/html; charset=utf-8") if (DIST/"index.html").exists() else self.reply({"error":"先构建前端"},503)

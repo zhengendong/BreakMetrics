@@ -33,3 +33,7 @@ npm run dev
 node --test tests/timeline.test.mjs
 python -m unittest discover -s tests
 ```
+
+### 分析接口（预留）
+
+`GET /api/clips/:id/analysis` 在片段就绪后返回 `schemaVersion`、`clipId`、`action`、`rubricVersion` 和两个阶段：`entry`（起步）与 `connection`（接圈）。当前两个阶段均为 `unconfigured`，`score: null`、`suggestions: []`，不生成虚拟结果。以后可返回 `insufficient_data` 或 `ready`；分数采用 `{value,max}`，建议采用 `{id,title,body,evidence:[{frame,label}]}`。证据 `frame` 是当前片段 pose 帧表的零基索引，从该帧表换算真实播放时间；人工标记不视为 AI 证据。评分规则版本必须独立保留。
