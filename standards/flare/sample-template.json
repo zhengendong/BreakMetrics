@@ -1,0 +1,21 @@
+{
+  "sample_id": null,
+  "dancer_id": null,
+  "source": {"url": null, "local_media_path": null, "rights_or_permission": null, "sha256": null},
+  "camera": {"view": null, "fixed": null, "height": null, "mirror": null, "rotation_original": null, "canonical_mapping": null, "floor_reference": null},
+  "pose": {"path": null, "model_name": null, "model_version": null, "weights_sha256": null, "width": null, "height": null, "timebase": null, "body_scale_px": null, "scale_evidence_frames": []},
+  "quality": {"review_status": "unreviewed", "valid_frame_fraction": null, "issues": []},
+  "reference_eligibility": {"review_status": "unreviewed", "accepted": null, "reason": null, "reviewer": null},
+  "dataset_split": null,
+  "cycles": [],
+  "cycle_record_template": {
+    "cycle_id": null,
+    "kind": null,
+    "complete": null,
+    "phase_anchors": [],
+    "phase_anchor_record_template": {"phase_id": null, "frame_index_zero_based": null, "tick": null, "evidence_start_frame": null, "evidence_end_frame": null, "confidence": null, "events": []},
+    "completion_anchor": null,
+    "features_path": null,
+    "notes": null
+  }
+}
