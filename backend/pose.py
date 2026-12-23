@@ -1,12 +1,22 @@
 """Canonical display timeline and MediaPipe extraction."""
 from fractions import Fraction
 import math
+import hashlib
 from pathlib import Path
 
 CLOCK = 90_000
 TBASE = Fraction(1, CLOCK)
 MAX_SECONDS = 180
 MAX_FRAMES = 12_000
+MODEL_WEIGHTS = {
+    "64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b": "MediaPipe Pose Landmarker Heavy",
+    "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a": "MediaPipe Pose Landmarker Lite",
+}
+
+def model_provenance(model: Path):
+    digest=hashlib.sha256(model.read_bytes()).hexdigest()
+    return {"name":MODEL_WEIGHTS.get(digest,"未识别模型"),"sha256":digest}
+
 
 def crop_box(width, height, roi):
     if roi is None:
@@ -28,6 +38,7 @@ def process(source: Path, proxy: Path, model: Path, roi, progress):
     import mediapipe as mp
     if not model.is_file():
         raise ValueError("MediaPipe 模型文件未安装")
+    provenance=model_provenance(model)
     opts=mp.tasks.vision.PoseLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=str(model),
                                        delegate=mp.tasks.BaseOptions.Delegate.CPU),
@@ -119,4 +130,4 @@ def process(source: Path, proxy: Path, model: Path, roi, progress):
         raise ValueError("播放副本的帧时间戳不匹配，已停止而非展示错位骨架")
     return {"timebase":CLOCK,"width":w,"height":h,"endTick":frames[-1][0]+last_delta,
             "frames":frames,"detected":sum(x[1] is not None for x in frames),
-            "roi":roi}
+            "roi":roi,"pose_model":provenance}

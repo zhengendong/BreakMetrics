@@ -1,6 +1,6 @@
 export type Marker={frame:number,label:'起步'|'接圈'};
 export type Point=[number,number,number]|null;
-export type Pose={timebase:number,width:number,height:number,endTick:number,frames:[number,Point[]|null][],detected:number,roi:number[]|null};
+export type Pose={timebase:number,width:number,height:number,endTick:number,frames:[number,Point[]|null][],detected:number,roi:number[]|null,pose_model?:{name:string,sha256:string}};
 export type AnalysisPhase='entry'|'connection';
 export type Evidence={frame:number,label:string};
 export type AnalysisStage={

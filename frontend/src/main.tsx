@@ -73,7 +73,7 @@ function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void
   async function apply(){if(!roi)return;try{const {id}=await api.crop(job.id,roi);onNew(id)}catch(e){setMessage(e)}}
   return <div className="workspace">
     <section className="screen">
-      <div className="panelhead"><strong>{job.name}</strong><span>MediaPipe Lite · 2D</span></div>
+      <div className="panelhead"><strong>{job.name}</strong><span>{pose.pose_model?.name??"历史骨架 · 模型未记录"} · 2D</span></div>
       <div className={'stage'+(ed?' selecting':'')} style={{aspectRatio:pose.width+'/'+pose.height}} onPointerDown={e=>{if(!ed)return;drag.current=coords(e);e.currentTarget.setPointerCapture(e.pointerId);setROI(null)}} onPointerMove={dragTo} onPointerUp={e=>{dragTo(e);drag.current=null}} onPointerCancel={()=>{drag.current=null}}>
         <video ref={v} src={api.video(job.id)} preload="auto" playsInline muted onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)} onError={()=>setErr('无法解码播放副本，请尝试 Edge 或 Chrome。')}/>
         <canvas ref={c} width={pose.width} height={pose.height} aria-label="与原片实时对齐的 2D 骨架"/>

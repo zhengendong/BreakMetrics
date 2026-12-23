@@ -10,3 +10,12 @@ __pycache__/
 *.mov
 *.webm
 *.zip
+*.mkv
+*.avi
+*.m4v
+*.task
+*.onnx
+*.pth
+*.pt
+data/private/
+datasets/private/

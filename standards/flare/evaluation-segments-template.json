@@ -1,0 +1,8 @@
+{
+  "anchor_source": "manual_reviewed",
+  "mirror": false,
+  "scale_frames": [],
+  "masked_points": {},
+  "segments": [],
+  "notes": "Fill reviewed original zero-based frame indices. A segment has attempt, cycle, phase, start_frame, end_frame, phase_status. end_frame is exclusive observed boundary, must still be within source and strictly later than start; do not label an attempted transition as a completed cycle. For masks use original anatomical landmark IDs per frame. Empty template intentionally contains no real samples."
+}

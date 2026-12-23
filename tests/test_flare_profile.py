@@ -15,6 +15,18 @@ class TestFlareDraftProfile(unittest.TestCase):
         self.assertEqual({p["id"] for p in self.d["landmarks"] if not p["masked"]},
                          set(range(11,17)) | set(range(23,33)))
 
+    def test_heavy_model_contract(self):
+        from backend.pose import MODEL_WEIGHTS
+        m = self.d["pose_model"]
+        self.assertEqual(m["name"], "MediaPipe Pose Landmarker Heavy")
+        self.assertEqual(MODEL_WEIGHTS[m["weights_sha256"]], m["name"])
+        self.assertEqual(set(m["core_landmark_ids"]), set(range(11,17)) | set(range(23,29)))
+        self.assertEqual(set(m["supplemental_landmark_ids"]), {29,30,31,32})
+        for phase in self.d["phases"].values():
+            for k in phase["trajectory_template"]["feature_ids"]:
+                if k.startswith("landmark."):
+                    self.assertIn(int(k.split(".")[1]), m["core_landmark_ids"])
+
     def test_cycles_share_front_and_right(self):
         c = self.d["cycle"]
         self.assertEqual(c["entry"]["sequence"], ["E_BACK","E_LEFT","P_FRONT","P_RIGHT"])

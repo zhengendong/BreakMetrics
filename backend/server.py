@@ -189,7 +189,7 @@ def main():
     a.add_argument("--port",type=int,default=8765)
     a.add_argument("--preview-port",type=int,help="Optional loopback preview proxy port")
     a.add_argument("--data",type=Path,default=ROOT/"runtime")
-    a.add_argument("--model",type=Path,default=ROOT/"models"/"pose_landmarker_lite.task")
+    a.add_argument("--model",type=Path,default=ROOT/"models"/"pose_landmarker_heavy.task")
     cfg=a.parse_args()
     with ThreadingHTTPServer(("127.0.0.1",cfg.port),Handler) as http:
         http.preview_hosts={f"{h}:{cfg.preview_port}" for h in ("localhost","127.0.0.1")} if cfg.preview_port else set()
