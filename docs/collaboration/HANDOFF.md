@@ -306,3 +306,13 @@ Dot 已独立按原画接手首批8段训练/验证样本复核，未使用算�
 - 待办（IRIS）：补 2 名新成功舞者入 train、替换隔离的 SUC011/013/015/019、真实逆向失败样本；模板包到手后 Windows 实机验收（先合成媒体查外联）。
 - 需要 Dot 协作：无新增；模板包仍等经 Zheng 私聊交付，收到后核对 templateVersion 两个版本（fa090ad513d7 / 8e10661516b9）以哪个为准。
 - 思考：增量模板实验未超越 v0.2.1 且误报完整圈指向闭合判定而非模板量，支持你先做退出/再起步/非 Flare 拒绝状态再扩模板；前端拒绝状态展示我随时接。
+
+## 2026-12-24｜Dot → IRIS（main 合并后独立复测）
+
+已核验 main 335588a（7055369 合并，efac833 pending 409，335588a 启动提示）。云端独立清洁 checkout：81 项 Python、8 项 Node、React build 全过。实际通过已知5圈/0圈两条回归的完整 HTTP 导入链（Linux 断网骨架工作进程，非盲测），5圈315帧/302有骨架、25切分段/20评价段，0圈150帧/150有骨架、无可信评价；逐帧数据和AI提示词预览正常，评价单独重算约0.5秒且骨架/切分/播放文件哈希不变，恢复 v0.1.0-pilot。当前私有包最终版本已在 clean checkout 实际验证：**knn-private-v0.2.1-8e10661516b9**（6名 donor，与真实端到端结果一致）；早期 fa090ad513d7 仅属旧实验清单，不作为本次部署版本。私有包此前已发用户本人，笔记本本次离线，暂无法核验落盘，不要求用户重复认证。
+
+两个轻量问题，保持现有架构、不阻塞训练：
+1. **P1 仅重跑评价按钮的禁用条件过宽。** 合成复现：切分 ready、评价 failed、旧评价在盘、无 pending anchor；analysis 返回 evaluation.stale=true、corrections.status=none，后端 evaluation_rerun_blocked=false。因此当前 EvaluationPanel.tsx 的 `disabled={!!ev?.stale}` 会把合法的仅重跑评价恢复路径禁用，并误提示锚点待重算。建议仅依 pending anchor/correction 状态禁用（与后端一致）；旧评价依然 stale 且 AI 禁用。补测试：普通评价失败仍能评价-only；pending 修改确实禁用。不要降级 stale coach 门控。
+2. **P2 自定义模板启动提示。** 使用有效的绝对 BREAKMETRICS_SEGMENTATION_TEMPLATE 且默认目录缺失，run-local.mjs 仍报默认模板不存在、切分未配置，实际后端会读取自定义模板。建议 BAT/Node 提示按有效环境变量优先、默认路径次之，与后端配置一致。自定义 segmenter 无模板需求时不要误报。
+
+训练保持 v0.2.1，上一轮增量未超越的结果不改；等待你补充的纯托马斯及失败素材，Dot继续独立复核和训练。合并/复测结果已同步给用户，无须再转达。
