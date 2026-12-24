@@ -11,7 +11,8 @@ import threading
 from urllib.parse import unquote,urlsplit
 from uuid import uuid4
 from .pose import process
-from .analysis import empty_report
+from .analysis import report as analysis_report, frame_metrics
+from . import coach
 
 ROOT=Path(__file__).resolve().parents[1]
 DIST=ROOT/"frontend"/"dist"
@@ -100,8 +101,14 @@ class Handler(BaseHTTPRequestHandler):
                     if not block:break
                     self.wfile.write(block);count-=len(block)
         except (BrokenPipeError,ConnectionResetError):pass
+    def coach_clip(self,path):
+        m=re.fullmatch(r"/api/clips/([a-f0-9]{32})/ai-coach/(prompt|generate)",path)
+        if m:
+            p=self.server.store.root/m[1]
+            if (p/"job.json").is_file():return p,m[2]
+        return None,None
     def job(self,path):
-        m=re.fullmatch(r"/api/clips/([a-f0-9]{32})(?:/(pose|video|markers|crop|analysis))?",path)
+        m=re.fullmatch(r"/api/clips/([a-f0-9]{32})(?:/(pose|video|markers|crop|analysis|anchors|frame-metrics))?",path)
         if m:
             p=self.server.store.root/m[1]
             if (p/"job.json").is_file():return p,m[2]
@@ -110,6 +117,15 @@ class Handler(BaseHTTPRequestHandler):
         if not self.policy():return
         path=urlsplit(self.path).path
         if path=="/api/health":return self.reply({"ok":True})
+        if path=="/api/ai-coach/config":
+            # Masked view only; the key itself never leaves the machine.
+            return self.reply(coach.public_config(coach.load_config(self.server.store.root)))
+        cp,cpart=self.coach_clip(path)
+        if cp and cpart=="prompt":
+            ev=cp/"evaluation.json"
+            if not ev.exists():return self.reply({"error":"尚无评价参数，无法打包提示词"},404)
+            try:return self.reply(coach.prompt_preview(load(ev)))
+            except coach.CoachError as e:return self.reply({"error":str(e)},409)
         if path=="/api/clips":
             jobs=sorted(self.server.store.root.glob("*/job.json"),key=lambda p:p.stat().st_mtime,reverse=True)
             return self.reply([load(x) for x in jobs[:100]])
@@ -118,7 +134,14 @@ class Handler(BaseHTTPRequestHandler):
             if part is None:return self.reply(load(p/"job.json"))
             if part=="markers":return self.reply(load(p/"markers.json") if (p/"markers.json").exists() else [])
             if load(p/"job.json")["status"]!="ready":return self.reply({"error":"视频尚未就绪"},409)
-            if part=="analysis":return self.reply(empty_report(p.name))
+            if part=="analysis":
+                ev=p/"evaluation.json"; an=p/"anchors.json"
+                corrections={int(k):v for k,v in load(an).items()} if an.exists() else None
+                return self.reply(analysis_report(p.name,load(ev) if ev.exists() else None,corrections))
+            if part=="frame-metrics":
+                ev=p/"evaluation.json"
+                if not ev.exists():return self.reply({"error":"尚无评价，无法计算逐帧指标"},404)
+                return self.reply(frame_metrics(load(p/"pose.json"),load(ev)))
             if part=="pose":return self.file(p/"pose.json","application/json")
             if part=="video":return self.file(p/"play.mp4","video/mp4")
         if path=="/":return self.file(DIST/"index.html","text/html; charset=utf-8") if (DIST/"index.html").exists() else self.reply({"error":"先构建前端"},503)
@@ -137,6 +160,20 @@ class Handler(BaseHTTPRequestHandler):
         if not self.policy():return
         path=urlsplit(self.path).path
         try:
+            if path=="/api/ai-coach/config":
+                try:return self.reply(coach.save_config(self.server.store.root,self.read_json()))
+                except coach.CoachError as e:return self.reply({"error":str(e)},400)
+            cp,cpart=self.coach_clip(path)
+            if cp and cpart=="generate":
+                ev=cp/"evaluation.json"
+                if not ev.exists():return self.reply({"error":"尚无评价参数，无法生成建议"},404)
+                cfg=coach.load_config(self.server.store.root)
+                try:
+                    advice=coach.generate(cfg,coach.build_messages(load(ev)))
+                except coach.CoachError as e:
+                    status=409 if "尚未配置" in str(e) else 502
+                    return self.reply({"error":str(e)},status)
+                return self.reply({"advice":advice,"model":cfg.get("model")})
             if path=="/api/clips":
                 if not self.headers.get("Content-Type","").startswith("application/octet-stream"):
                     self.close_connection=True;return self.reply({"error":"需要视频文件"},415)
@@ -178,6 +215,19 @@ class Handler(BaseHTTPRequestHandler):
                     tag={"frame":m["frame"],"label":m["label"]}
                     if tag not in out:out.append(tag)
                 out.sort(key=lambda x:x["frame"]);save(p/"markers.json",out)
+                return self.reply(out)
+            if p and part=="anchors":
+                # Manual anchor correction fallback; automatic segmentation
+                # remains the primary path and is never overwritten on disk.
+                data=self.read_json()
+                count=load(p/"job.json").get("frames",0)
+                if not isinstance(data,dict):raise ValueError("锚点修正不合法")
+                out={}
+                for k,v in data.items():
+                    if not k.isdigit() or type(v) is not int or not 0<=v<count:
+                        raise ValueError("锚点修正不合法")
+                    out[k]=v
+                save(p/"anchors.json",out)
                 return self.reply(out)
             return self.reply({"error":"找不到资源"},404)
         except (ValueError,TypeError,OverflowError):

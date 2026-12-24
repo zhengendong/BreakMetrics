@@ -1,14 +1,15 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {api,type Job,type Marker,type Point,type Pose} from './api';
+import {api,type AnalysisReport,type FrameMetrics,type Job,type Marker,type Point,type Pose} from './api';
 import {frameAt,seekTime,visible} from './timeline';
 import './studio.css';
-import {AnalysisPanel} from './AnalysisPanel';
+import {EvaluationPanel,jointStatuses,PhaseLegend,PhaseStrip,segAtFrame,type JointStatus} from './EvaluationPanel';
+import {CoachPanel} from './CoachPanel';
 
 const edges=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[24,26],[25,27],[26,28],[27,29],[28,30],[29,31],[30,32],[27,31],[28,32]];
 const left=new Set([11,13,15,23,25,27,29,31]);
 const right=new Set([12,14,16,24,26,28,30,32]);
-function layer(canvas:HTMLCanvasElement,p:Point[]|null,show:boolean){
+function layer(canvas:HTMLCanvasElement,p:Point[]|null,show:boolean,status:Record<number,JointStatus>={}){
   const ctx=canvas.getContext('2d');if(!ctx)return;
   const w=canvas.width,h=canvas.height;ctx.clearRect(0,0,w,h);if(!show||!p)return;
   const good=(i:number)=>visible(p[i]);
@@ -17,20 +18,28 @@ function layer(canvas:HTMLCanvasElement,p:Point[]|null,show:boolean){
   for(const [a,b] of edges){if(!good(a)||!good(b))continue;
     ctx.strokeStyle=left.has(b)?'#81f5cd':right.has(b)?'#ffb96b':'#f0fc70';ctx.beginPath();ctx.moveTo(...xy(a));ctx.lineTo(...xy(b));ctx.stroke();
   }
-  for(let i=11;i<p.length;i++)if(good(i)){ctx.fillStyle='#f5fffa';ctx.beginPath();ctx.arc(...xy(i),Math.max(2,w/480),0,Math.PI*2);ctx.fill();}
+  // Joint dot colour = stage-summary status: white normal, red outside
+  // the reference band, grey evidence-insufficient. Red dots drawn larger
+  // with a dark rim so they read at a glance while scrubbing.
+  for(let i=11;i<p.length;i++)if(good(i)){
+    const st=status[i];
+    ctx.fillStyle=st==='out'?'#ff3b30':st==='na'?'#9aa5a1':'#ffffff';
+    ctx.beginPath();ctx.arc(...xy(i),Math.max(st==='out'?4:2.5,w/(st==='out'?240:420)),0,Math.PI*2);ctx.fill();
+    if(st==='out'){ctx.lineWidth=1.5;ctx.strokeStyle='#2b0d0b';ctx.stroke();}
+  }
 }
 const time=(s:number)=>s.toFixed(3)+' s';
 function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void}){
   const v=useRef<HTMLVideoElement>(null),c=useRef<HTMLCanvasElement>(null),index=useRef<HTMLOutputElement>(null),slider=useRef<HTMLInputElement>(null),quality=useRef<HTMLSpanElement>(null);
-  const fi=useRef(0),overlayRef=useRef(true),target=useRef<number|null>(null),frameAvailable=useRef(false),seekActive=useRef(false);
-  const [markers,setMarkers]=useState<Marker[]>([]),[overlay,setOverlay]=useState(true),[playing,setPlaying]=useState(false),[ed,setEd]=useState(false),[roi,setROI]=useState<number[]|null>(null),[err,setErr]=useState(''),[isSaving,saveBusy]=useState(false);
+  const fi=useRef(0),overlayRef=useRef(true),statusRef=useRef<Record<number,JointStatus>>({}),target=useRef<number|null>(null),frameAvailable=useRef(false),seekActive=useRef(false);
+  const [report,setReport]=useState<AnalysisReport|null>(null),[frameMetrics,setFrameMetrics]=useState<FrameMetrics|null>(null),[curFrame,setCurFrame]=useState(0),[markers,setMarkers]=useState<Marker[]>([]),[overlay,setOverlay]=useState(true),[playing,setPlaying]=useState(false),[ed,setEd]=useState(false),[roi,setROI]=useState<number[]|null>(null),[err,setErr]=useState(''),[isSaving,saveBusy]=useState(false);
   const drag=useRef<[number,number]|null>(null), saving=useRef(false);
   const setMessage=(e:unknown)=>setErr(e instanceof Error?e.message:'操作失败');
-  useEffect(()=>{let live=true;api.markers(job.id).then(x=>{if(live)setMarkers(x)}).catch(setMessage);return()=>{live=false}},[job.id]);
-  function refresh(f:number){const row=pose.frames[f];
+  useEffect(()=>{let live=true;api.analysis(job.id).then(r=>{if(live)setReport(r)}).catch(()=>{});api.frameMetrics(job.id).then(r=>{if(live)setFrameMetrics(r)}).catch(()=>{});api.markers(job.id).then(x=>{if(live)setMarkers(x)}).catch(setMessage);return()=>{live=false}},[job.id]);
+  function refresh(f:number){const row=pose.frames[f];setCurFrame(f);
     if(index.current)index.current.textContent=time(row[0]/pose.timebase)+' · 第 '+(f+1)+' / '+pose.frames.length+' 帧';
     if(slider.current)slider.current.value=String(f);
-    if(c.current)layer(c.current,row[1],overlayRef.current);
+    if(c.current)layer(c.current,row[1],overlayRef.current,statusRef.current);
     if(quality.current)quality.current.textContent=row[1]?'低置信关键点隐藏':'本帧无可靠骨架';
   }
   useEffect(()=>{
@@ -46,6 +55,11 @@ function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void
       handle=video.requestVideoFrameCallback(frame);
     };
     handle=video.requestVideoFrameCallback(frame);refresh(0);
+    const qf=Number(new URLSearchParams(location.search).get('frame'));
+    if(Number.isFinite(qf)&&qf>0){
+      const go=()=>setTimeout(()=>seek(qf-1),150);
+      if(video.readyState>=2)go();else video.addEventListener('loadeddata',go,{once:true});
+    }
     return ()=>{active=false;video.cancelVideoFrameCallback(handle);};
   },[pose]);
   function seek(k:number){const video=v.current!;
@@ -69,9 +83,14 @@ function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void
     return [clamp((e.clientX-r.left)/r.width),clamp((e.clientY-r.top)/r.height)];
   }
   function dragTo(e:React.PointerEvent<HTMLDivElement>){if(!ed||!drag.current)return;const [x,y]=coords(e),[a,b]=drag.current;setROI([Math.min(x,a),Math.min(y,b),Math.max(x,a),Math.max(y,b)]);}
+  useEffect(()=>{
+    const segs=report?.evaluation?.segments;
+    statusRef.current=segs?.length?jointStatuses(segs[segAtFrame(segs,curFrame)]):{};
+    if(frameAvailable.current)refresh(fi.current);
+  },[report,curFrame]);
   const jump=(d:number)=>seek((target.current??fi.current)+d);
   async function apply(){if(!roi)return;try{const {id}=await api.crop(job.id,roi);onNew(id)}catch(e){setMessage(e)}}
-  return <div className="workspace">
+  return <><div className="workspace">
     <section className="screen">
       <div className="panelhead"><strong>{job.name}</strong><span>{pose.pose_model?.name??"历史骨架 · 模型未记录"} · 2D</span></div>
       <div className={'stage'+(ed?' selecting':'')} style={{aspectRatio:pose.width+'/'+pose.height}} onPointerDown={e=>{if(!ed)return;drag.current=coords(e);e.currentTarget.setPointerCapture(e.pointerId);setROI(null)}} onPointerMove={dragTo} onPointerUp={e=>{dragTo(e);drag.current=null}} onPointerCancel={()=>{drag.current=null}}>
@@ -87,11 +106,28 @@ function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void
         <output ref={index} aria-label="当前帧"/>
       </div>
       <div className="timeline">
-        <div className="ticks">{markers.map(m=><span key={m.label+m.frame} style={{left:(pose.frames[m.frame][0]/pose.endTick*100)+'%'}} />)}</div>
-        <input ref={slider} type="range" min="0" max={pose.frames.length-1} defaultValue="0" aria-label="逐帧时间轴" onInput={e=>seek(+e.currentTarget.value)}/>
+        <div className="timeline-stack">
+          <div className="progress-bar" role="slider" aria-label="视频进度条，点击跳转"
+            aria-valuenow={curFrame+1} aria-valuemax={pose.frames.length}
+            onPointerDown={e=>{const r=e.currentTarget.getBoundingClientRect();
+              seek(Math.round(Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*(pose.frames.length-1)));}}>
+            <div className="progress-fill" style={{width:(pose.frames[curFrame][0]/pose.endTick*100)+'%'}}/>
+            {markers.map(m=><span key={m.label+m.frame} className="marker-tick"
+              style={{left:(pose.frames[m.frame][0]/pose.endTick*100)+'%'}} title={m.label+' 帧 '+(m.frame+1)}/>)}
+          </div>
+          {report?.evaluation
+            ?<PhaseStrip segments={report.evaluation.segments} pose={pose} curFrame={curFrame} onSeek={seek}/>
+            :<div className="phase-strip empty-strip">阶段切分待算法产出</div>}
+          <div className="playhead" style={{left:(pose.frames[curFrame][0]/pose.endTick*100)+'%'}}/>
+        </div>
+        <input ref={slider} className="frame-slider" type="range" min="0" max={pose.frames.length-1} defaultValue="0" aria-label="逐帧时间轴" onInput={e=>seek(+e.currentTarget.value)}/>
         <div className="times"><span>0.000 s</span><span>{time(pose.endTick/pose.timebase)}</span></div>
+        {report?.evaluation&&<PhaseLegend/>}
       </div>
-      <div className="panelhead small"><span ref={quality}/><span>真实帧时间戳 · 播放副本保留原画面</span></div>
+      <div className="panelhead small"><span ref={quality}/>
+        <span className="joint-legend"><i className="dot ok"/>白点=该关节参数在参考范围内
+        <i className="dot out"/>红点=超出参考范围（不标准）
+        <i className="dot na"/>灰点=证据不足</span></div>
     </section>
     <aside>
       <section className="box"><h2>动作标记</h2><p>在原片上找到关键帧，标记后可一键回看。</p>
@@ -102,10 +138,20 @@ function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void
       <section className="box"><h2>分析对象</h2><p>{job.roi?'已在选区内推理。':'默认识别单人。如果有人经过，可框选舞者活动范围后重新分析。'}</p>
         <div className="row"><button onClick={()=>{v.current?.pause();setEd(!ed);setROI(null)}}>{ed?'取消框选':'框选分析区域'}</button>{ed&&<button className="primary" disabled={!roi} onClick={()=>void apply()}>重新分析</button>}</div>
       </section>
-      <AnalysisPanel clipId={job.id} pose={pose} markers={markers} onSeek={seek}/>
+      <EvaluationPanel report={report} frameMetrics={frameMetrics} curFrame={curFrame} onSeek={seek} onCorrect={(i,frame)=>{
+        const segs=report?.evaluation?.segments??[];
+        const corrections:Record<number,number>={};
+        segs.forEach((s,j)=>{if(s.anchorCorrected&&j!==i)corrections[j]=s.anchorFrame});
+        if(frame!==null)corrections[i]=Math.max(0,Math.min(pose.frames.length-1,frame));
+        api.saveAnchors(job.id,corrections)
+          .then(()=>api.analysis(job.id)).then(r=>{setReport(r);
+            const f=r.evaluation?.segments[i]?.anchorFrame;if(f!==undefined)seek(f);})
+          .catch(setMessage);
+      }}/>
       {err&&<p role="alert" className="warning">{err}</p>}
     </aside>
-  </div>;
+  </div>
+  <CoachPanel clipId={job.id} hasEvaluation={!!report?.evaluation?.segments.length}/></>;
 }
 function App(){
   const [jobs,setJobs]=useState<Job[]>([]),[selected,pick]=useState<string|null>(null),[job,setJob]=useState<Job|null>(null),[pose,setPose]=useState<Pose|null>(null),[importing,imp]=useState(false),[error,err]=useState('');
@@ -120,7 +166,13 @@ function App(){
   async function upload(f?:File){if(!f)return;if(f.size>150*1024*1024){err('文件不能超过 150 MB');return;}imp(true);err('');try{const {id}=await api.start(f);pick(id);void list().catch(()=>{});}catch(e){err(e instanceof Error?e.message:'导入失败')}finally{imp(false);if(file.current)file.current.value='';}}
   return <>
     <header><strong><i>BM</i> BreakMetrics <span>霹雳量化</span></strong><span className="local">本地工作台 · 0.1</span></header>
-    <main><div className="hero"><div><div className="eyebrow">BREAKING · MOTION WORKBENCH</div><h1>托马斯动作复盘</h1><p>导入真实练习视频，从原片上逐帧检查起步和接圈。</p></div>
+    <main><div className="hero"><div><div className="eyebrow">BREAKING · MOTION WORKBENCH</div><h1>托马斯动作复盘</h1><p>导入真实练习视频，从原片上逐帧检查起步和接圈。</p>
+      <div className="move-bar" role="group" aria-label="选择动作">
+        <button className="move sel" aria-pressed="true">托马斯<small>Thomas Flare</small></button>
+        <button className="move" disabled>风车<small>Windmill · 即将开放</small></button>
+        <button className="move" disabled>大回环<small>Swipe · 即将开放</small></button>
+      </div>
+      <p className="capture-spec">拍摄规范：正面中低机位 · 全身入镜留余量 · 连续 2 圈以上 · 背景干净、衣服与背景拉开对比</p></div>
       <div className="row"><input ref={file} type="file" accept="video/*,.mp4,.mov,.webm,.mkv" hidden onChange={e=>void upload(e.currentTarget.files?.[0])}/><button className="primary" onClick={()=>file.current?.click()} disabled={importing}>{importing?'正在导入…':'导入视频'}</button>{jobs.length>0&&<select aria-label="最近片段" value={selected??''} onChange={e=>pick(e.currentTarget.value)}>{jobs.map(j=><option key={j.id} value={j.id}>{j.name}</option>)}</select>}</div>
     </div>
     {error&&<p role="alert" className="warning">{error}</p>}
@@ -128,7 +180,7 @@ function App(){
     {selected&&!pose&&job?.status!=='failed'&&<div className="placeholder" role="status"><h2>{job?.status==='processing'?'正在生成骨架':'正在准备片段'}</h2><p>{job?.processed?'已处理 '+job.processed+' 帧'+(job.total?' / '+job.total:''):'首版在 CPU 上运行，处理时请保持页面开启。'}</p></div>}
     {!selected&&<div className="placeholder"><h2>导入一段练习视频</h2><p>建议固定正面机位、全身入镜。视频、骨架和标记仅保存在运行工作台的电脑。</p></div>}
     {pose&&job?.status==='ready'&&<Workbench key={job.id} pose={pose} job={job} onNew={pick}/>}
-    <footer>2D 投影不等于真实三维角度。视频和结果不会由此应用上传到外部服务。</footer>
+    <footer>2D 投影不等于真实三维角度。视频不离开本机；仅当你配置 AI 接口并点击生成时，结构化参数才会发送给你选择的服务商。</footer>
     </main>
   </>;
 }

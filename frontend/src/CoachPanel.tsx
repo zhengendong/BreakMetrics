@@ -1,0 +1,122 @@
+import React,{useEffect,useState} from 'react';
+import {api,type CoachConfig,type CoachPrompt} from './api';
+
+// AI coach window: the model only interprets measured structured
+// parameters packed by the backend; it never measures or scores.
+// The API key is stored on this machine only and shown masked.
+const PRESETS=[
+  {id:'openai',label:'OpenAI',baseUrl:'https://api.openai.com/v1',model:'gpt-4o-mini'},
+  {id:'deepseek',label:'DeepSeek',baseUrl:'https://api.deepseek.com/v1',model:'deepseek-chat'},
+  {id:'custom',label:'自定义（OpenAI 兼容）',baseUrl:'',model:''},
+];
+
+function Advice({text}:{text:string}){
+  // Minimal safe rendering: lines, **bold**, # headings. No raw HTML.
+  const inline=(s:string)=>s.split(/(\*\*[^*]+\*\*)/g).map((part,i)=>
+    part.startsWith('**')&&part.endsWith('**')
+      ?<b key={i}>{part.slice(2,-2)}</b>:<React.Fragment key={i}>{part}</React.Fragment>);
+  return <div className="coach-advice">{text.split('\n').map((line,i)=>{
+    const t=line.trim();
+    if(!t)return null;
+    if(t.startsWith('#'))return <h4 key={i}>{inline(t.replace(/^#+\s*/,''))}</h4>;
+    return <p key={i}>{inline(t)}</p>;
+  })}</div>;
+}
+
+export function CoachPanel({clipId,hasEvaluation}:{clipId:string;hasEvaluation:boolean}){
+  const [cfg,setCfg]=useState<CoachConfig|null>(null);
+  const [provider,setProvider]=useState('deepseek');
+  const [baseUrl,setBaseUrl]=useState(PRESETS[1].baseUrl);
+  const [model,setModel]=useState(PRESETS[1].model);
+  const [apiKey,setApiKey]=useState('');
+  const [showConfig,setShowConfig]=useState(false);
+  const [prompt,setPrompt]=useState<CoachPrompt|null>(null);
+  const [advice,setAdvice]=useState('');
+  const [busy,setBusy]=useState('');
+  const [err,setErr]=useState('');
+  useEffect(()=>{let live=true;
+    api.coachConfig().then(c=>{if(!live)return;setCfg(c);
+      if(c.baseUrl)setBaseUrl(c.baseUrl);
+      if(c.model)setModel(c.model);
+      if(c.baseUrl&&c.provider)setProvider(c.provider);
+      setShowConfig(!c.configured);
+    }).catch(()=>{});
+    if(new URLSearchParams(location.search).get('coach')==='prompt')
+      api.coachPrompt(clipId).then(p=>{if(live)setPrompt(p)}).catch(()=>{});
+    return()=>{live=false};
+  },[clipId]);
+  const fail=(e:unknown)=>setErr(e instanceof Error?e.message:'操作失败');
+  function pickPreset(id:string){
+    setProvider(id);
+    const p=PRESETS.find(x=>x.id===id);
+    if(p&&id!=='custom'){setBaseUrl(p.baseUrl);setModel(p.model);}
+  }
+  async function save(clearKey=false){
+    setBusy('save');setErr('');
+    try{
+      const c=await api.saveCoachConfig({provider,baseUrl,model,apiKey,clearKey});
+      setCfg(c);setApiKey('');setShowConfig(!c.configured);
+    }catch(e){fail(e);}finally{setBusy('');}
+  }
+  async function togglePrompt(){
+    if(prompt){setPrompt(null);return;}
+    setBusy('prompt');setErr('');
+    try{setPrompt(await api.coachPrompt(clipId));}
+    catch(e){fail(e);}finally{setBusy('');}
+  }
+  async function generate(){
+    if(!cfg?.configured){setShowConfig(true);
+      setErr('尚未配置 AI 接口：先填写 API 地址、模型名和你自己的 API Key 并保存。');return;}
+    setBusy('generate');setErr('');
+    try{const r=await api.coachGenerate(clipId);setAdvice(r.advice);}
+    catch(e){fail(e);}finally{setBusy('');}
+  }
+  return <section className="box coach">
+    <div className="coach-head"><h2>AI 教练建议</h2>
+      <span className="analysis-state">{cfg?.configured
+        ?'已配置 · '+cfg.model+' · Key '+cfg.keyMasked
+        :'未配置'}</span></div>
+    <p className="phase-hint">AI 只解读上方已测参数（阶段偏差与参考区间），不参与测量与判定，
+      不给总分。发送内容只有结构化参数，不含视频；API Key 只保存在本机。</p>
+    {!hasEvaluation&&<p className="empty">当前片段尚无阶段评价参数，评价完成后这里可生成建议。</p>}
+    <div className="row">
+      <button className="primary" disabled={!hasEvaluation||busy==='generate'}
+        onClick={()=>void generate()}>
+        {busy==='generate'?'生成中…':advice?'重新生成建议':'生成建议'}</button>
+      <button disabled={!hasEvaluation||busy==='prompt'} onClick={()=>void togglePrompt()}>
+        {prompt?'收起提示词':'查看将发送的提示词'}</button>
+      <button onClick={()=>setShowConfig(!showConfig)}>
+        {showConfig?'收起配置':'接口配置'}</button>
+    </div>
+    {showConfig&&<div className="coach-config">
+      <label>服务商
+        <select value={provider} onChange={e=>pickPreset(e.target.value)}>
+          {PRESETS.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}
+        </select></label>
+      <label>API 地址（OpenAI 兼容）
+        <input value={baseUrl} placeholder="https://api.deepseek.com/v1"
+          onChange={e=>setBaseUrl(e.target.value)}/></label>
+      <label>模型名
+        <input value={model} placeholder="deepseek-chat"
+          onChange={e=>setModel(e.target.value)}/></label>
+      <label>API Key（你自己的，只存本机）
+        <input type="password" value={apiKey} autoComplete="off"
+          placeholder={cfg?.keyMasked?'已保存 '+cfg.keyMasked+'，留空不修改':'sk-…'}
+          onChange={e=>setApiKey(e.target.value)}/></label>
+      <div className="row">
+        <button className="primary" disabled={busy==='save'}
+          onClick={()=>void save()}>{busy==='save'?'保存中…':'保存配置'}</button>
+        {cfg?.keyMasked&&<button disabled={busy==='save'}
+          onClick={()=>void save(true)}>清除已保存的 Key</button>}
+      </div>
+      {cfg?.source==='env'&&<p className="phase-hint">当前配置来自环境变量，界面保存的配置会被环境变量覆盖。</p>}
+    </div>}
+    {err&&<p role="alert" className="warning">{err}</p>}
+    {advice&&<Advice text={advice}/>}
+    {prompt&&<div className="coach-prompt">
+      <p className="phase-hint">{prompt.note}</p>
+      {prompt.messages.map((m,i)=><div key={i}>
+        <b>{m.role==='system'?'系统提示':'参数打包'}</b><pre>{m.content}</pre></div>)}
+    </div>}
+  </section>;
+}

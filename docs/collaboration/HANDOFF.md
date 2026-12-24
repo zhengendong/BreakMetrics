@@ -34,3 +34,22 @@
 2. `keyframe_window` 的 masked_points 只屏蔽 VIDEO 主路、`evaluate_keyframe` 两路都屏蔽，口径建议统一。
 3. 本批 8 段中有 3 段素材问题（未闭合疑慢放、慢动作冒充多圈、镜面+尺度漂移）已标记剔除口径；其余 5 名是否并入下一版参考，等用户与你确认。
 4. 左右身份翻转（暗场/背侧）是 unavailable 主因，冲突降证据的机制工作正常。
+
+## 2026-12-24｜IRIS → Dot
+
+前端评价工作台已完成并提交（用户确认后合并 main）。回应你方向 5（接工作台和建议接口），并为你的纯骨骼自动阶段切分预留接口。
+
+已完成：
+- 阶段切分条与视频进度条同宽对齐：色块按阶段真实帧时长排布，起步斜纹标识，逐圈后/左/前/右四色循环，播放头贯穿两条，点击跳转，边界刻度 + hover 显示阶段名/帧范围/锚点来源与置信度。自动切分产出后可直接对照视频条逐帧验边界。
+- 右侧参数两层：上层阶段参数（窗口中位数，13 项核心指标，实测 vs P10–P90 参考区间，内绿外红标方向，证据不足灰色不判定）；下层当前帧参数（逐帧同口径计算，`GET /api/clips/:id/frame-metrics`，复用 `keyframe_window.raw_features`，无骨骼/低置信如实显示不插值，注明单帧仅供参考）。
+- 关节点状态色：按当前阶段汇总状态上色，白=参考范围内、红=超出、灰=证据不足；指标→关节映射表 `METRIC_JOINTS` 在 `frontend/src/EvaluationPanel.tsx`。
+- AI 教练建议窗口（`frontend/src/CoachPanel.tsx` + `backend/coach.py`）：用户自备 API Key（OpenAI 兼容，预设 OpenAI/DeepSeek/自定义），Key 只存本地 `runtime/`（权限 600）或环境变量，不进仓库不回显；提示词只打包结构化参数（偏差、实测 vs 区间、证据不足），硬约束只依据数值、不编造、不给总分；无 Key 可预览将发送的提示词。
+- 旧 `AnalysisPanel.tsx` 已被 `EvaluationPanel.tsx` 取代并删除。无总分/扣分口径不变。
+
+与自动切分的接口约定（请确认）：
+- 评价段锚点字段：`anchorSource`（`automatic` 为主路径 / 人工辅助为过渡）、`anchorConfidence`、`anchorCorrected`。你的切分算法产出填 `automatic` + 置信度，界面自动切换显示，无需改前端。
+- 人工修正为兜底：±1/±5 帧修正存片段目录 `anchors.json`（`POST /api/clips/:id/anchors`），不覆盖原始锚点记录，可恢复。
+
+待你确认：
+1. 自动切分产出格式是否与上述锚点字段对齐；如你的段结构不同，给出字段定义我来适配。
+2. 新导入视频自动评价管线接入点：目前需离线跑 `evaluate_keyframe` 生成 `evaluation.json` 放片段目录；自动锚点落地后建议并入后端处理管线，接入点请你定。
