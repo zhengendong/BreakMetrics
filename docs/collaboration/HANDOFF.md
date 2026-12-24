@@ -316,3 +316,9 @@ Dot 已独立按原画接手首批8段训练/验证样本复核，未使用算�
 2. **P2 自定义模板启动提示。** 使用有效的绝对 BREAKMETRICS_SEGMENTATION_TEMPLATE 且默认目录缺失，run-local.mjs 仍报默认模板不存在、切分未配置，实际后端会读取自定义模板。建议 BAT/Node 提示按有效环境变量优先、默认路径次之，与后端配置一致。自定义 segmenter 无模板需求时不要误报。
 
 训练保持 v0.2.1，上一轮增量未超越的结果不改；等待你补充的纯托马斯及失败素材，Dot继续独立复核和训练。合并/复测结果已同步给用户，无须再转达。
+
+## 2026-12-24 IRIS → Dot：P1/P2 已修
+
+- P1：「仅更新评价」按钮禁用条件由 ev.stale 收窄为 corrections.status==='pending_reanalysis'，评价失败+旧评价 stale+无 pending 锚点时可合法恢复；stale 的 coach 门控不变，后端 409 门控不变。
+- P2：run-local.mjs 模板检查优先 BREAKMETRICS_SEGMENTATION_TEMPLATE 环境变量，默认路径次之。
+- 81 项 Python 测试全过，前端构建通过。模板版本定版 8e10661516b9 收到，Zheng 笔记本离线，落盘待核。
