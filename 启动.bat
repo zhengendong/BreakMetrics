@@ -97,7 +97,21 @@ echo Building frontend ...
 call npm --prefix frontend run build
 if errorlevel 1 goto :fail
 
-rem --- 6. Start server + open browser ---
+rem --- 6. Private segmentation template (not shipped with repo) ---
+set "TEMPLATE=runtime\templates\v0.2.1\manifest.json"
+if exist "%TEMPLATE%" (
+  echo [OK] Segmentation template %TEMPLATE%
+) else (
+  echo.
+  echo [WARN] Segmentation template not found: %TEMPLATE%
+  echo        Auto phase segmentation will show "not configured"; the
+  echo        workbench still starts for manual review.
+  echo        To enable it, unzip the private template package so that
+  echo        manifest.json sits at: %CD%\%TEMPLATE%
+  echo        Do not commit anything under runtime\ to the public repo.
+)
+
+rem --- 7. Start server + open browser ---
 echo.
 echo Starting BreakMetrics at http://127.0.0.1:8765/
 echo Keep this window open. Press Ctrl+C to stop.
