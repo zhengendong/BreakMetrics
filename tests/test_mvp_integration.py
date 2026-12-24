@@ -63,6 +63,14 @@ class IntegrationContractTests(unittest.TestCase):
         self.assertIsNone(ev)
         self.assertEqual(err[1],409)
 
+    def test_evaluation_rerun_blocked_while_correction_pending(self):
+        self.run_initial()
+        self.assertFalse(server.evaluation_rerun_blocked(self.clip))
+        (self.clip/"anchors.json").write_text(json.dumps({
+            "schemaVersion": 2, "status": "pending_reanalysis",
+            "corrections": {"s3": {"anchorFrame": 19}}}))
+        self.assertTrue(server.evaluation_rerun_blocked(self.clip))
+
     def test_anchor_cannot_cross_phase_boundary(self):
         self.run_initial()
         e=json.loads((self.clip/"evaluation.json").read_text())

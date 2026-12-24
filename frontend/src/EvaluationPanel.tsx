@@ -196,7 +196,9 @@ export function EvaluationPanel({report,frameMetrics,curFrame,onSeek,onCorrect,o
     {(pipe.stage==='not_configured'||pipe.stage==='failed'||pipe.stage==='done')&&
       <button className="link" onClick={()=>onReanalyze('all')}>重跑切分和评价</button>}
     {report.segmentation&&pipe.segmentation.status==='ready'&&(pipe.stage==='done'||pipe.stage==='failed')&&
-      <button className="link" onClick={()=>onReanalyze('evaluation')}>仅更新评价</button>}
+      <button className="link" disabled={!!ev?.stale}
+        title={ev?.stale?'锚点修正待重新分析，先完成修正重算或恢复原始锚点':undefined}
+        onClick={()=>onReanalyze('evaluation')}>仅更新评价</button>}
   </div>;
   const cyclesBlock=report.cycles.candidateCycles>0&&<div className="cycles-block">
     <p>候选圈 {report.cycles.candidateCycles} · 已确认完整圈 {report.cycles.confirmedCycles}

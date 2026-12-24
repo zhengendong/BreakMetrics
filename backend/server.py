@@ -98,6 +98,12 @@ def pending_corrections(anchors: dict) -> dict:
             for seg_id, c in (anchors.get("corrections") or {}).items()}
 
 
+def evaluation_rerun_blocked(clip_dir: Path) -> bool:
+    """Evaluation-only rerun must not bypass pending anchor corrections."""
+    return bool(pending_corrections(
+        load_anchors(clip_dir, load_if(clip_dir / "evaluation.json"))))
+
+
 def stale_reason(clip_dir: Path, evaluation, anchors: dict):
     if anchors.get("status") == "pending_reanalysis":
         return None  # report() derives it from the pending corrections
@@ -521,6 +527,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self.reply({"error": "骨架尚未生成"}, 409)
                     if mode == "evaluation" and not (p / "segmentation.json").is_file():
                         return self.reply({"error": "尚无可复用的自动切分"}, 409)
+                    if mode == "evaluation" and evaluation_rerun_blocked(p):
+                        return self.reply(
+                            {"error": "锚点修正待重新分析，请先完成修正重算或恢复原始锚点"}, 409)
                     self.server.store._state(p, job["name"], job.get("roi"),
                                              "processing")
                     self.server.store.worker.submit(
