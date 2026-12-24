@@ -150,13 +150,13 @@ export function EvaluationPanel({report,frameMetrics,curFrame,onSeek,onCorrect,o
   report:AnalysisReport|null;frameMetrics:FrameMetrics|null;curFrame:number;
   onSeek:(f:number)=>void;
   onCorrect:(segmentId:string,frame:number|null)=>void;
-  onReanalyze:()=>void}){
+  onReanalyze:(mode:'all'|'evaluation')=>void}){
   const [all,setAll]=useState(false);
   const ev=report?.evaluation;
   const segments=ev?.segments??[];
   const selected=segments.length?segAtFrame(segments,curFrame):-1;
   const seg=selected>=0?segments[selected]:undefined;
-  const judged=segmentJudged(seg);
+  const judged=!ev?.stale&&segmentJudged(seg);
   const repeated=useMemo(()=>ev?repeatedDeviations(ev.segments):[],[ev]);
   if(!report)return <section className="box"><h2>动作评价</h2><p>读取中…</p></section>;
   const pipe=report.pipeline;
@@ -166,7 +166,7 @@ export function EvaluationPanel({report,frameMetrics,curFrame,onSeek,onCorrect,o
   const frameRows:MetricView[]=(frameMetrics?.metricMeta??[])
     .filter(meta=>meta.core)
     .map(meta=>{
-      const base=seg?.metrics.find(m=>m.key===meta.key);
+      const base=ev?.stale?undefined:seg?.metrics.find(m=>m.key===meta.key);
       const view:MetricView=base??{key:meta.key,label:meta.label,
         unit:meta.unit,core:meta.core,value:null,displayValue:null,
         deviation:'unavailable',outsideDistance:null,evidenceStatus:null,
@@ -193,8 +193,10 @@ export function EvaluationPanel({report,frameMetrics,curFrame,onSeek,onCorrect,o
     {pipe.segmentation.message&&<span>{pipe.segmentation.message}</span>}
     {pipe.evaluation.message&&pipe.stage!=='not_configured'
       &&<span>{pipe.evaluation.message}</span>}
-    {(pipe.stage==='not_configured'||pipe.stage==='failed')&&
-      <button className="link" onClick={onReanalyze}>重新分析</button>}
+    {(pipe.stage==='not_configured'||pipe.stage==='failed'||pipe.stage==='done')&&
+      <button className="link" onClick={()=>onReanalyze('all')}>重跑切分和评价</button>}
+    {report.segmentation&&pipe.segmentation.status==='ready'&&(pipe.stage==='done'||pipe.stage==='failed')&&
+      <button className="link" onClick={()=>onReanalyze('evaluation')}>仅更新评价</button>}
   </div>;
   const cyclesBlock=report.cycles.candidateCycles>0&&<div className="cycles-block">
     <p>候选圈 {report.cycles.candidateCycles} · 已确认完整圈 {report.cycles.confirmedCycles}
@@ -218,13 +220,15 @@ export function EvaluationPanel({report,frameMetrics,curFrame,onSeek,onCorrect,o
     <div className="analysis-heading"><h2>动作评价</h2>
       <span className="analysis-state">参考 {ev.referenceVersion} · 描述性区间，非合格线</span></div>
     {pipelineBanner}
+    <p className="phase-hint">切分版本：{report.segmentation?.segmentationVersion??'历史人工切分'}；
+      评价引擎：{ev.engineVersion??'历史版本'}；动作档案：{ev.profileVersion??'历史版本'}。</p>
     {ev.stale&&<p className="frame-missing" role="alert">{ev.staleReason}</p>}
     <p className="phase-hint">实测落在参考 P10–P90 外只表示偏出示范分布，
       不等同动作错误，不扣分、无总分。锚点来源：{ev.anchorSource==='automatic_experimental'
         ?'自动切分（实验版，未验证）':ev.anchorSource==='automatic_validated'
         ?'自动切分（已验证）':'人工辅助'}。</p>
     {cyclesBlock}
-    {repeated.length>0&&<div className="deviation-summary"><b>跨圈重复偏差（结构化结论）</b>
+    {!ev.stale&&repeated.length>0&&<div className="deviation-summary"><b>跨圈重复偏差（结构化结论）</b>
       {repeated.map((t,i)=><p key={i}>{t.phaseLabel}的{t.label}在 {t.n} 个完整圈{t.dir}参考区间</p>)}
     </div>}
 

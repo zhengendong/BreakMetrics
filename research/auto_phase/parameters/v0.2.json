@@ -1,0 +1,14 @@
+{
+  "version": "auto-phase-v0.2",
+  "minimum_cycle_seconds": 0.65,
+  "relative_period_floor": 0.55,
+  "maximum_phase_share": 0.82,
+  "minimum_phase_share": 0.035,
+  "visibility": 0.35,
+  "minimum_phase_observations": 1,
+  "minimum_return_observations": 2,
+  "return_window_seconds": 0.15,
+  "front_low_ankle_proxy": 0.239,
+  "front_low_hip_proxy": 0.204,
+  "calibration_notes": "Duration floor from old raw-video centers, excluding possible variable-speed source. Broad shares and relative floor are conservative engineering guards; no scoring thresholds and no post-hoc new-Muse tuning."
+}

@@ -99,7 +99,7 @@ def _metric_view(key, obs, catalog):
 
 
 def evaluation_view(evaluation: dict) -> dict:
-    catalog = _catalog()
+    catalog = evaluation.get("metric_catalog") or _catalog()
     segments = []
     occurrences = {}
     for seg in evaluation.get("results", []):
@@ -142,6 +142,9 @@ def evaluation_view(evaluation: dict) -> dict:
     return {
         "status": evaluation.get("status"),
         "referenceVersion": evaluation.get("reference_version"),
+        "engineVersion": (evaluation.get("dependencies") or {}).get("engineVersion"),
+        "profileVersion": (evaluation.get("dependencies") or {}).get("profileVersion"),
+        "windowVersion": (evaluation.get("dependencies") or {}).get("windowVersion"),
         "anchorSource": evaluation.get("anchor_source"),
         "mirror": evaluation.get("mirror"),
         "limitations": evaluation.get("limitations", []),
@@ -286,7 +289,7 @@ def frame_metrics(pose: dict, evaluation: dict | None = None) -> dict:
     from research.keyframe_window import raw_features
     from research.phase_dtw import CORE
 
-    catalog = _catalog()
+    catalog = (evaluation or {}).get("metric_catalog") or _catalog()
     if evaluation:
         keys = []
         for seg in evaluation.get("results", []):
