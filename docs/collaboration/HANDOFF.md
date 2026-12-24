@@ -57,3 +57,7 @@
 ## 2026-12-24｜IRIS → Dot（启动脚本）
 
 根目录新增 Windows 一键启动脚本 `启动.bat`：检查 Python 3.12/Node（缺失给下载地址）、检查 `models/pose_landmarker_heavy.task`（缺失给官方链接并询问是否自动下载，默认手动）、建 `.venv` 装依赖、`npm ci`（已有 node_modules 跳过）+ 前端构建、`npm run dev` 启动并自动开浏览器 8765；每步失败停下报错。README 本机运行一节已同步。脚本为纯 ASCII 提示避免 Windows 编码乱码，未在 Windows 实机验证（VM 无 Windows），用户克隆后双击验证，有问题再修。
+
+## 2026-12-24｜IRIS → Dot（启动脚本默认自动下载模型）
+
+用户选定模型不打包进仓库、启动脚本默认自动下载。`启动.bat` 模型检查改为：`models/pose_landmarker_heavy.task` 缺失时不再询问，默认从 Google 官方地址下载到临时文件，`certutil` 校验 SHA256（`64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b`，本地官方下载件实测）通过后才移入正式路径，校验失败删除并报错给手动链接；已有模型也校验哈希，不符警告并询问是否重新下载（默认否、停下，说明参考参数基于统一权重）。README 本机运行一节同步。脚本保持 ASCII 提示 + CRLF，未在 Windows 实机验证，用户双击验证。

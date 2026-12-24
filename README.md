@@ -31,9 +31,9 @@ BreakMetrics/
 
 ## 本机运行：视频工作台
 
-需要 Python 3.12、Node.js 22.12+ 及 Chrome 或 Edge。下载 [MediaPipe Pose Landmarker Heavy 模型](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task)，放入 `models/pose_landmarker_heavy.task`。统一权重并记录哈希，不混用 Lite；运行时不访问模型下载站。
+需要 Python 3.12、Node.js 22.12+ 及 Chrome 或 Edge。模型文件 `models/pose_landmarker_heavy.task` 不随仓库分发：Windows 一键启动脚本会在缺失时默认自动从 [Google 官方地址](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task) 下载并校验 SHA256（`64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b`），校验失败删除文件并报错；已有模型文件也会校验哈希，不符时警告并询问是否重新下载（默认否并停下——参考参数基于统一权重标定，不混用 Lite 或其他权重）。手动启动时请自行下载同一文件放入 `models/` 并核对上述哈希。仅首次获取模型时访问下载站，分析运行时不访问。
 
-**Windows 一键启动**：克隆后双击根目录 `启动.bat`。脚本依次检查 Python/Node（缺失给出下载地址）、检查模型文件（缺失给出官方链接，可选择自动下载，默认手动）、建 `.venv` 并装 Python 依赖、装前端依赖并构建、启动服务并自动打开浏览器 `http://127.0.0.1:8765/`；任一步失败停下并显示原因。保持脚本窗口开着，Ctrl+C 停止。
+**Windows 一键启动**：克隆后双击根目录 `启动.bat`。脚本依次检查 Python/Node（缺失给出下载地址）、检查模型文件（缺失默认自动下载并校验 SHA256，不再询问）、建 `.venv` 并装 Python 依赖、装前端依赖并构建、启动服务并自动打开浏览器 `http://127.0.0.1:8765/`；任一步失败停下并显示原因。保持脚本窗口开着，Ctrl+C 停止。
 
 手动启动（macOS/Linux 或不用脚本时）：
 
