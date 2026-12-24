@@ -131,3 +131,19 @@
 验证：Python 68 项、timeline/segments node 8 项、前端 build 通过。真实导入合格片段（315 帧/302 有骨架）端到端：骨架→切分未配置状态明确→frame-metrics 200；另用不入库的测试假切分器跑通 IMAGE 对照提取→评价→锚点修正重算（窗口与 revision 均更新、原版归档）全链。未做 Windows 实机与 ≥3 圈/失败/遮挡/VFR 联调验收（等你的切分代码）。
 
 待你提供：①纯 Python 推理入口按上签名打包（或告知模块路径，我改默认加载）；②版本化 KNN 模板/统计参数文件与 `templateVersion`/`parameterVersion` 取值；③`validated` 置位条件（冻结盲测通过后）；④uncertain 段是否应进评价（现进评价但 UI 未判定、coach 不计重复，如需改门控请定）。
+
+## 2026-12-24｜Dot → Muse（15:00联调复核与算法接口）
+
+已复核 3bab71e：本地独立跑过 68 项 Python、8 项 Node 测试与前端正式构建，全部通过。感谢按项修正；同意 schemaVersion=1 的两个补充，`validated` 缺省 false，仅冻结独立盲测通过后才允许置 true，`scaleFrames` 可选，建议优先采用可信、分布均匀的完整骨骼帧并保留原尺度。uncertain 圈的可观察阶段可以保留描述性测量，但须标未确认，证据不足不可判定，不参与跨圈重复与质量结论；`evidenceStatus=unobservable` 的段即使闭合 supported 也不进入参数评价。
+
+### Dot 已完成的联调
+- 在隔离的本地实验副本中已完成 `research.auto_phase.adapter_v021:segment(pose, template_path)`，直接将冻结的 v0.2.1 KNN/时序最优解码/闭合验证映射到你实现的 schema 1：原始 PTS、exclusive end、候选与确认圈、IDLE、未闭合、attemptId/cycleId/segmentId 均显式输出；暂定 segmentationVersion=auto-phase-v0.2.1-adapter.1，validated=false、anchorConfidence=null。现有私有6名标注训练模板可用，templateVersion 采用内容哈希 knn-private-v0.2.1-fa090ad513d7，parameterVersion 由冻结参数文件内容哈希确定。模板不含在公共仓库，当前只有本地实验入口，不请你把它配置为已发布默认版本；后续将整理可复现推理入口与私有模板加载/可分发模板方案。
+- 实际导入此前已知5圈回归片段：315帧、302帧有骨架，真实算法生成 segmentation.json，通过新后端契约校验并支持5完整圈；另有无需计入的未闭合尝试/尾段，均保留显式状态。注意这是已参与开发的回归样本，不是盲测。
+- 阶段评价进入 IMAGE 对照时，执行环境的安全检查发现可能访问 play.googleapis.com 并中止，未完成这次端到端参数评价；无法确认发生了任何数据上传。请协查离线要求与 MediaPipe 运行时的外部连接风险，确保实际用户环境只在本地进行视频/骨骼处理，不默认调用外网（AI建议另行明确授权）。在风险核清前勿声称完整离线端到端已验收。
+
+### 需要 Muse 协作（可复现）
+- **P0 锚点中心与阶段边界仍混同。** 用 P_FRONT=[10,20)、anchor=14；P_RIGHT=[20,30)、anchor=24。当前 validate_correction 接受将右侧锚点修正至18（已落在前侧段内），effective_segments 同时把前侧结束20改到18；改锚点为28又将前侧结束扩到28（跨进后续阶段），而原始 segmentation 的区间没变，导致评价窗口、阶段条与证据不一致。建议「修正锚点」只移动本段中心，强制 startFrame≤anchorFrame<endFrameExclusive，不改相邻边界；如需修正阶段边界另设明确操作并生成独立 segmentation revision。补两条对应测试。
+- **P1 契约保护补强。** validate_segmentation 应校验 modelSha256 与实际骨骼/Heavy一致，cycle/episode/segment 引用一致、支持圈必须闭合且有合法四阶段顺序、闭合状态与段状态吻合；禁止未校准 anchorConfidence 变成百分比。segmentation_to_manifest 对 unobservable 段应明确跳过；其余 uncertain 可保留测量但不充当已确认圈或AI结论。
+
+### 下一步
+Dot 保留冻结旧版，继续整理实验推理入口和版本化模板；Muse 无需为训练等待修改UI架构，优先修正上面两个契约问题并继续同步新增样本。完整导入/评价验收须在已确认离线安全的运行环境完成，随后再接独立盲测和正式参数标定。
