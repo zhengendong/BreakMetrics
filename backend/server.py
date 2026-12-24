@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
+import os
 from pathlib import Path
 import re
 import shutil
@@ -100,6 +101,11 @@ def pending_corrections(anchors: dict) -> dict:
 def stale_reason(clip_dir: Path, evaluation, anchors: dict):
     if anchors.get("status") == "pending_reanalysis":
         return None  # report() derives it from the pending corrections
+    job = load_if(clip_dir / "job.json") or {}
+    current = job.get("pipeline") or {}
+    if evaluation and (job.get("status") == "processing" or
+            (current and current.get("evaluation", {}).get("status") != "ready")):
+        return "本次评价尚未完成或失败；当前显示的是历史评价，不可用于建议。"
     seg = load_if(clip_dir / "segmentation.json")
     if (seg and evaluation and evaluation.get("segmentation_revision")
             and seg.get("revision")
@@ -142,7 +148,10 @@ class Store:
         try:
             self._state(p, name, roi, "processing", processed=0, total=None,
                         pipeline=pipe)
-            data = process(p / "input", p / "play.tmp.mp4", self.model, roi,
+            pose_process = process
+            if os.environ.get("BREAKMETRICS_OFFLINE_POSE") == "required":
+                from .offline_pose import process as pose_process
+            data = pose_process(p / "input", p / "play.tmp.mp4", self.model, roi,
                            lambda count, total: self._state(
                                p, name, roi, "processing", processed=count,
                                total=total, pipeline=pipe))
@@ -161,7 +170,7 @@ class Store:
                     detected=data["detected"], pipeline=pipe)
         self._pipeline(p, name, roi, data)
 
-    def _pipeline(self, p, name, roi, pose):
+    def _pipeline(self, p, name, roi, pose, evaluation_only=False):
         def on_stage(stage):
             job = load_if(p / "job.json") or {}
             pipe = job.get("pipeline") or {}
@@ -169,7 +178,7 @@ class Store:
             self._state(p, name, roi, "processing", pipeline=pipe)
         try:
             pipe = pipeline.run_pipeline(p, pose, p / "input", self.model,
-                                         on_stage=on_stage)
+                                         on_stage=on_stage, evaluation_only=evaluation_only)
         except Exception as e:  # run_pipeline handles its own stages
             print("pipeline failed:", type(e).__name__, str(e)[:250],
                   flush=True)
@@ -180,9 +189,9 @@ class Store:
                                    "revision": None, "referenceVersion": None}}
         self._state(p, name, roi, "ready", pipeline=pipe)
 
-    def reanalyze(self, p, name, roi):
+    def reanalyze(self, p, name, roi, evaluation_only=False):
         pose = load(p / "pose.json")
-        self._pipeline(p, name, roi, pose)
+        self._pipeline(p, name, roi, pose, evaluation_only=evaluation_only)
 
     def recompute_anchors(self, p, name, roi):
         """Recompute evaluation windows after an anchor correction."""
@@ -394,8 +403,12 @@ class Handler(BaseHTTPRequestHandler):
                     "segments": [], "cycles": [], "episodes": []})
             if part == "frame-metrics":
                 # Available for every imported clip, evaluation or not.
-                return self.reply(frame_metrics(
-                    load(p / "pose.json"), load_if(p / "evaluation.json")))
+                evaluation = load_if(p / "evaluation.json")
+                anchors = load_anchors(p, evaluation)
+                if (job.get("status") == "processing" or pending_corrections(anchors)
+                        or stale_reason(p, evaluation, anchors)):
+                    evaluation = None
+                return self.reply(frame_metrics(load(p / "pose.json"), evaluation))
             if part == "pose":
                 return self.file(p / "pose.json", "application/json")
             if part == "video":
@@ -496,17 +509,23 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.store.run, target, name, roi)
                     return self.reply({"id": target.name}, 202)
             if p and part == "reanalyze":
+                data = self.read_json()
+                mode = data.get("mode", "all") if isinstance(data, dict) else None
+                if mode not in ("all", "evaluation"):
+                    raise ValueError("重跑模式不合法")
                 with self.server.store.lock:
                     job = load(p / "job.json")
                     if job["status"] == "processing":
                         return self.reply({"error": "正在处理中"}, 409)
                     if not (p / "pose.json").is_file():
                         return self.reply({"error": "骨架尚未生成"}, 409)
+                    if mode == "evaluation" and not (p / "segmentation.json").is_file():
+                        return self.reply({"error": "尚无可复用的自动切分"}, 409)
                     self.server.store._state(p, job["name"], job.get("roi"),
                                              "processing")
                     self.server.store.worker.submit(
                         self.server.store.reanalyze, p, job["name"],
-                        job.get("roi"))
+                        job.get("roi"), mode == "evaluation")
                     return self.reply({"id": p.name}, 202)
             if p and part == "markers":
                 data = self.read_json()

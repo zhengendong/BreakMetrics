@@ -101,24 +101,27 @@ def segmentation_revision(seg: dict) -> str:
 
 
 def evaluation_revision(evaluation: dict) -> str:
-    return _revision({
-        "segmentation": evaluation.get("segmentation_revision"),
-        "reference": evaluation.get("reference_version"),
-        "segments": [[r.get("segment_id"), r.get("anchor_frame"),
-                      r.get("end_frame")] for r in evaluation.get("results", [])],
-    })
+    # Include the actual measurements and dependency provenance, not only anchors.
+    return _revision({k: v for k, v in evaluation.items()
+                      if k != "evaluation_revision"})
 
 
 # ---------------------------------------------------------------- segmenter
 
 def load_segmenter(env=None):
     """Resolve the configured segmenter or raise NotConfigured."""
+    use_default = env is None
     env = os.environ if env is None else env
     spec = (env.get("BREAKMETRICS_SEGMENTER") or "").strip()
+    template = (env.get("BREAKMETRICS_SEGMENTATION_TEMPLATE") or "").strip()
+    # Private donor data is never distributed in Git. Install manifest separately.
+    default_template = ROOT / "runtime" / "templates" / "v0.2.1" / "manifest.json"
+    template_path = Path(template) if template else (
+        default_template if use_default and default_template.is_file() else None)
+    if not spec and template_path is not None:
+        spec = "research.auto_phase.adapter_v021:segment"
     if not spec:
         raise NotConfigured(NOT_CONFIGURED_MESSAGE)
-    template = (env.get("BREAKMETRICS_SEGMENTATION_TEMPLATE") or "").strip()
-    template_path = Path(template) if template else None
     if template_path is not None and not template_path.is_file():
         raise NotConfigured(NOT_CONFIGURED_MESSAGE + "（模板文件不存在）")
     module_name, _, func_name = spec.partition(":")
@@ -149,6 +152,8 @@ def validate_segmentation(seg, pose: dict) -> dict:
     frames = pose["frames"]
     if seg["frameCount"] != len(frames):
         raise ValueError("segmentation.frameCount 与骨架帧数不一致")
+    if seg["modelSha256"] != pose.get("pose_model", {}).get("sha256"):
+        raise ValueError("segmentation.modelSha256 与骨架模型不一致")
     if seg["timebase"] != pose["timebase"]:
         raise ValueError("segmentation.timebase 与骨架不一致")
     if pose.get("clip_sha256") and seg["sourceSha256"] != pose["clip_sha256"]:
@@ -228,6 +233,7 @@ def segmentation_to_manifest(seg: dict, pose: dict):
     credible = [s for s in seg["segments"]
                 if s["phase"] in EVAL_PHASES
                 and s["cycleStatus"] in CREDIBLE_CYCLE_STATUSES
+                and s["evidenceStatus"] not in ("unobservable", "not_applicable")
                 and type(s["anchorFrame"]) is int
                 and s["anchorFrame"] < s["endFrameExclusive"]]
     if not credible:
@@ -269,29 +275,64 @@ def _ensure_image_pose(clip_dir: Path, pose: dict, source: Path, model: Path):
     path = clip_dir / "image_pose.json"
     if path.is_file():
         image = _load(path)
-        if image.get("clip_sha256") == pose.get("clip_sha256"):
+        if (image.get("clip_sha256") == pose.get("clip_sha256")
+                and image.get("pose_model", {}).get("sha256") == pose.get("pose_model", {}).get("sha256")
+                and image.get("pose_model", {}).get("running_mode") == "IMAGE"
+                and image.get("roi") == pose.get("roi")
+                and (image["width"], image["height"], image["timebase"]) ==
+                    (pose["width"], pose["height"], pose["timebase"])
+                and [f[0] for f in image["frames"]] == [f[0] for f in pose["frames"]]
+                and (os.environ.get("BREAKMETRICS_OFFLINE_POSE") != "required"
+                     or image.get("network_isolation") == "linux-seccomp-deny-network-v1")):
             return image
     if not source.is_file():
         raise PendingReanalysis("缺少源视频，无法补跑 IMAGE 对照提取")
     if not model.is_file():
         raise PendingReanalysis("MediaPipe 模型文件未安装，无法补跑 IMAGE 对照提取")
-    from .pose import extract_image_pose
+    if os.environ.get("BREAKMETRICS_OFFLINE_POSE") == "required":
+        from .offline_pose import extract_image_pose
+    else:
+        from .pose import extract_image_pose
     image = extract_image_pose(source, pose, model, pose.get("roi"))
     _save(path, image)
     return image
 
 
 def _run_evaluate(pose: dict, image: dict, manifest: dict) -> dict:
-    from research.evaluate_keyframe import evaluate
-    profile = _load(PROFILE_PATH)
-    reference = _load(REFERENCE_PATH)
+    # Evaluation version is independent of segmentation version.
+    spec = os.environ.get("BREAKMETRICS_EVALUATOR", "research.evaluate_keyframe:evaluate")
+    module, sep, name = spec.partition(":")
+    if not sep:
+        raise ValueError("BREAKMETRICS_EVALUATOR 须为 module:function")
+    engine_module = importlib.import_module(module)
+    evaluate = getattr(engine_module, name)
+    profile_path = Path(os.environ.get("BREAKMETRICS_PROFILE", str(PROFILE_PATH)))
+    reference_path = Path(os.environ.get("BREAKMETRICS_REFERENCE", str(REFERENCE_PATH)))
+    profile = _load(profile_path)
+    reference = _load(reference_path)
+    if reference.get("profile_version") and reference["profile_version"] != profile.get("profile_version", profile.get("version")):
+        raise ValueError("动作档案和参考区间版本不一致")
     evaluation = evaluate(pose, image, manifest, profile, reference)
+    # Window contract stays exactly the v0.1 pilot's forward window;
+    # any change needs a new profile/reference calibration.
+    evaluation["dependencies"] = {
+        "engine": spec,
+        "engineVersion": os.environ.get("BREAKMETRICS_EVALUATOR_VERSION", "keyframe-pilot-v0.1.0"),
+        "engineSourceSha256": hashlib.sha256(Path(engine_module.__file__).read_bytes()).hexdigest(),
+        "profileVersion": profile.get("profile_version"),
+        "profileSha256": hashlib.sha256(profile_path.read_bytes()).hexdigest(),
+        "referenceSha256": hashlib.sha256(reference_path.read_bytes()).hexdigest(),
+        "videoPoseRevision": _revision(pose),
+        "imagePoseRevision": _revision(image),
+        "windowVersion": "forward-pilot-v0.1",
+    }
+    evaluation["metric_catalog"] = profile["metric_catalog"]
     evaluation["evaluation_revision"] = evaluation_revision(evaluation)
     return evaluation
 
 
 def run_pipeline(clip_dir: Path, pose: dict, source: Path, model: Path,
-                 on_stage=None, segmenter=None) -> dict:
+                 on_stage=None, segmenter=None, evaluation_only=False) -> dict:
     """Segmentation -> evaluation after pose extraction.
 
     Returns the pipeline status dict stored on the job. Existing
@@ -302,9 +343,13 @@ def run_pipeline(clip_dir: Path, pose: dict, source: Path, model: Path,
               "segmentation": {"status": "pending", "message": None},
               "evaluation": {"status": "pending", "message": None,
                              "revision": None, "referenceVersion": None}}
-    notify("segmenting")
+    notify("evaluating" if evaluation_only else "segmenting")
     try:
-        if segmenter is None:
+        if evaluation_only:
+            if not (clip_dir / "segmentation.json").is_file():
+                raise ValueError("尚无可复用的自动切分")
+            seg = _load(clip_dir / "segmentation.json")
+        elif segmenter is None:
             func, template_path = load_segmenter()
             seg = func(pose, template_path)
         else:
@@ -334,8 +379,9 @@ def run_pipeline(clip_dir: Path, pose: dict, source: Path, model: Path,
                                 "revision": None, "referenceVersion": None}
         return status
     seg = {**seg, "revision": segmentation_revision(seg)}
-    archive_existing(clip_dir, "segmentation.json", "revision")
-    _save(clip_dir / "segmentation.json", seg)
+    if not evaluation_only:
+        archive_existing(clip_dir, "segmentation.json", "revision")
+        _save(clip_dir / "segmentation.json", seg)
     status["segmentation"] = {
         "status": "ready", "message": None,
         "version": seg.get("segmentationVersion"),
@@ -350,6 +396,18 @@ def run_pipeline(clip_dir: Path, pose: dict, source: Path, model: Path,
                                 "message": "切分完成，但无可信阶段证据，未生成评价",
                                 "revision": None, "referenceVersion": None}
         return status
+    if evaluation_only:
+        previous = _load(clip_dir / "evaluation.json") if (clip_dir / "evaluation.json").is_file() else {}
+        if previous.get("segmentation_revision") == seg["revision"]:
+            corrected = {r.get("segment_id"): r for r in previous.get("results", [])
+                         if r.get("anchor_corrected")}
+            for item in manifest["segments"]:
+                prior = corrected.get(item["segment_id"])
+                if prior and item["segment_start_frame"] <= prior["anchor_frame"] < item["end_frame"]:
+                    item.update(start_frame=prior["anchor_frame"],
+                                anchor_source="manual_corrected",
+                                anchor_corrected=True,
+                                original_anchor_frame=prior.get("original_anchor_frame"))
     status["stage"] = "evaluating"
     notify("evaluating")
     try:
@@ -417,10 +475,6 @@ def effective_segments(evaluation: dict, corrections: dict) -> list:
             "cycleStatus": r.get("cycle_status"),
             "anchorConfidence": r.get("anchor_confidence"),
         })
-    for i, seg in enumerate(out):
-        # A corrected next anchor moves this segment's exclusive end.
-        if i + 1 < len(out) and out[i + 1]["corrected"]:
-            seg["endFrame"] = out[i + 1]["anchorFrame"]
     return out
 
 
@@ -442,9 +496,8 @@ def validate_correction(evaluation: dict, corrections: dict,
         raise ValueError("锚点不能越过上一段锚点（顺序校验）")
     if frame >= next_anchor:
         raise ValueError("锚点不能越过下一段锚点（顺序校验）")
-    end = next_anchor if idx + 1 < len(segs) else seg["endFrame"]
-    if frame >= end:
-        raise ValueError("锚点须在本段结束帧之前（边界校验）")
+    if not seg["startFrame"] <= frame < seg["endFrame"]:
+        raise ValueError("锚点必须位于本段范围内（不改变阶段边界）")
 
 
 def recompute_with_corrections(clip_dir: Path, pose: dict, evaluation: dict,

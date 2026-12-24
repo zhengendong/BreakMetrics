@@ -98,7 +98,7 @@ function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void
   useEffect(()=>{
     const segs=report?.evaluation?.segments;
     const idx=segs?.length?segAtFrame(segs,curFrame):-1;
-    statusRef.current=idx>=0?jointStatuses(segs![idx],!!report?.evaluation?.mirror):{};
+    statusRef.current=idx>=0&&!report?.evaluation?.stale?jointStatuses(segs![idx],!!report?.evaluation?.mirror):{};
     if(frameAvailable.current)refresh(fi.current);
   },[report,curFrame]);
   const jump=(d:number)=>seek((target.current??fi.current)+d);
@@ -167,7 +167,7 @@ function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void
         <div className="row"><button onClick={()=>{v.current?.pause();setEd(!ed);setROI(null)}}>{ed?'取消框选':'框选分析区域'}</button>{ed&&<button className="primary" disabled={!roi} onClick={()=>void apply()}>重新分析</button>}</div>
       </section>
       <EvaluationPanel report={report} frameMetrics={frameMetrics} curFrame={curFrame} onSeek={seek}
-        onReanalyze={()=>{setErr('');api.reanalyze(job.id).then(()=>waitReady()).catch(setMessage);}}
+        onReanalyze={(mode)=>{setErr('');api.reanalyze(job.id,mode).then(()=>{refreshReport();return waitReady();}).catch(setMessage);}}
         onCorrect={(segmentId,frame)=>{
           setErr('');
           api.saveAnchor(job.id,segmentId,

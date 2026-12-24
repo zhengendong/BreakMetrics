@@ -228,9 +228,9 @@ class AnchorCorrectionTests(unittest.TestCase):
         self.assertNotEqual(after["window_frames"], before["window_frames"])
         self.assertNotEqual(new["evaluation_revision"],
                             self.evaluation["evaluation_revision"])
-        # Previous segment end moved with the corrected boundary.
+        # A corrected anchor never moves the previous stage boundary.
         prev = next(r for r in new["results"] if r["segment_id"] == "s2")
-        self.assertEqual(prev["end_frame"], 19)
+        self.assertEqual(prev["end_frame"], 16)
 
     def test_pending_when_image_unavailable(self):
         (self.clip / "image_pose.json").unlink()

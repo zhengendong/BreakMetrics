@@ -58,7 +58,7 @@ export const api={
   save:(id:string,m:Marker[])=>request<Marker[]>(base(id)+'/markers',post(m)),
   saveAnchor:(id:string,segmentId:string,anchorFrame:number|null)=>
     request<{revision:number;status:string}>(base(id)+'/anchors',post({segmentId,anchorFrame})),
-  reanalyze:(id:string)=>request<{id:string}>(base(id)+'/reanalyze',post({})),
+  reanalyze:(id:string,mode:'all'|'evaluation'='all')=>request<{id:string}>(base(id)+'/reanalyze',post({mode})),
   coachConfig:()=>request<CoachConfig>('/api/ai-coach/config'),
   saveCoachConfig:(c:CoachConfigInput)=>request<CoachConfig>('/api/ai-coach/config',post(c)),
   coachPrompt:(id:string)=>request<CoachPrompt>(base(id)+'/ai-coach/prompt'),
@@ -82,7 +82,7 @@ export type SegmentView={segmentId:string;attempt:number|null;cycle:number|null;
   windowFrames:number[];counts:Record<Deviation,number>;metrics:MetricView[];
   anchorSource:string|null;anchorConfidence:number|null;anchorCorrected:boolean;
   cycleStatus:string|null;evidenceStatus:string|null};
-export type EvaluationView={status:string|null;referenceVersion:string|null;
+export type EvaluationView={status:string|null;referenceVersion:string|null;engineVersion?:string|null;profileVersion?:string|null;windowVersion?:string|null;
   anchorSource:string|null;mirror:boolean|null;limitations:string[];segments:SegmentView[];
   segmentationRevision:string|null;evaluationRevision:string|null;score:null;
   stale:boolean;staleReason:string|null};
