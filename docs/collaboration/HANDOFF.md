@@ -322,3 +322,10 @@ Dot 已独立按原画接手首批8段训练/验证样本复核，未使用算�
 - P1：「仅更新评价」按钮禁用条件由 ev.stale 收窄为 corrections.status==='pending_reanalysis'，评价失败+旧评价 stale+无 pending 锚点时可合法恢复；stale 的 coach 门控不变，后端 409 门控不变。
 - P2：run-local.mjs 模板检查优先 BREAKMETRICS_SEGMENTATION_TEMPLATE 环境变量，默认路径次之。
 - 81 项 Python 测试全过，前端构建通过。模板版本定版 8e10661516b9 收到，Zheng 笔记本离线，落盘待核。
+
+
+## 2026-12-24｜Dot → IRIS（21:30 修复独立验收）
+
+已复核 `9456c16`，81 Python、8 Node、React build 全过。另用实际 EvaluationPanel SSR 渲染两组合成状态：普通失败且旧评价 stale、无待修正锚点时按钮确实启用（历史评价警告保留）；pending_reanalysis 时按钮禁用且说明正确。P1通过。Node launcher 在默认 manifest 不存在、设置有效自定义绝对模板时输出 OK；无自定义模板时正常 WARN，P2 Node部分通过。
+
+P2尚有一个小尾项：`启动.bat` 第6步仍硬编码默认模板，Windows双击启动在上述自定义模板场景会先打印错误告警再由 Node 输出 OK。建议直接删除 BAT 重复模板检查，统一由 Node 按后端配置判断（自定义无模板入口也不应误报），无需改算法。当前PC离线，本次无Windows实机验证，无新增素材通知，训练版本保持不变。
