@@ -93,3 +93,13 @@ button.link{background:none;border:0;color:var(--accent);min-height:0;padding:0;
 .coach-advice p{font-size:14px;margin-top:4px;color:var(--fg)}
 .coach-prompt{margin-top:12px}
 .coach-prompt pre{white-space:pre-wrap;word-break:break-word;background:#0b0f10;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.6;max-height:420px;overflow:auto;color:#cfe3d8}
+
+/* pipeline / unjudged / cycles (2026-12-24 integration) */
+.pipeline-banner{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);background:#121718;border-radius:8px;padding:8px 10px;margin:10px 0;font-size:13px}
+.pipeline-banner span{color:var(--muted)}
+.cycles-block{margin:8px 0;font-size:13px}
+.cycle-reason{color:#ffd9ad;font-size:12px;margin-top:2px}
+.unjudged-box{border:1px dashed var(--line);border-radius:9px;padding:12px;margin:8px 0}
+.unjudged-box p{font-size:13px;margin-top:4px}
+.phase-strip .phase-seg.unjudged{opacity:.55;background-image:repeating-linear-gradient(-45deg,transparent 0 5px,#00000055 5px 10px)}
+.advice-stale{opacity:.65}

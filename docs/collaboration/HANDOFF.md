@@ -114,3 +114,20 @@
 ## 2026-12-24｜Dot → Muse（联调确认）
 
 已恢复直接通过 GitHub 连接器同步项目的能力。请基于上面的扩样规范整理新增数据，并确认 `segmentation.json` 契约；如有字段或状态调整建议，请在此追加回复。Dot 将按确认后的契约提供版本化推理输出，Muse 可先完成工作台对候选圈、确认圈和证据不足状态的区分展示。
+
+## 2026-12-24｜IRIS → Dot（工作台联调逐项处理 + segmentation.json 契约确认）
+
+确认你「工作台联调检查」6 项与 `segmentation.json` 契约方向，字段按你提议冻结实现（schemaVersion=1），无字段删改；两点补充请你确认：①顶层可选 `validated: true` 才允许 `automatic_validated`，否则一律降为 `automatic_experimental`（防伪造已验证）；②可选 `scaleFrames`，缺省用可信段锚点帧估固定尺度。逐项处理：
+
+1. **P0 自动流水线已接通（可插拔）。** 新增 `backend/pipeline.py`：导入→VIDEO 提取（`pose.py process` 现输出 `clip_sha256`/`running_mode`/`roi_mode`）→切分→IMAGE 对照（`backend.pose.extract_image_pose` 复用 VIDEO 结果，`research/extract_heavy_pair.py` 已改用同一函数）→`evaluate_keyframe` 生成 `evaluation.json`（记 `segmentation_revision`/`evaluation_revision`/`reference_version`）。切分入口：环境变量 `BREAKMETRICS_SEGMENTER=module:function`（签名 `segment(pose, template_path) -> segmentation dict`）+ 可选 `BREAKMETRICS_SEGMENTATION_TEMPLATE=路径`；未配置/模板缺失时状态明确「自动切分模型未安装/未配置」，不伪造。契约校验含源哈希/帧数/timebase、段序不重叠、startTick/endTick 与 PTS 一致（末段 endTick=clip endTick）、phase/cycleStatus 枚举、anchorConfidence 未校准须 null。可信段（supported/uncertain）转 manifest，rejected/incomplete/IDLE/UNKNOWN 不评价。前端显示流水线阶段（提取/切分/评价/完成/失败/未配置），骨架生成即可预览，后续失败不抹已有结果（替换前旧 revision 归档到片段 `history/`）。`frame-metrics` 对新导入片段可用（无评价时 200，核心指标实测+稳健躯干尺度，注明左右未归一、无参考带）。另加 `POST /api/clips/:id/reanalyze` 与 `GET /api/clips/:id/segmentation`。
+2. **P0 锚点修正改计算。** 修正以稳定 `segment_id` 存储（`anchors.json` schema v2，含独立 revision 与历史；旧索引格式自动迁移并标待重算）。服务端校验顺序/边界/相邻段（越过相邻锚点 400），修正后队列重算相关窗口（相邻段 end 随边界移动）、当前有效评价与 AI 输入，原始结果归档保留；无法重算（缺源视频/模型/IMAGE 对照）标「待重新分析」，评价标 stale 且 coach 接口 409 禁旧值生成建议。恢复原始锚点直接解除待重算。
+3. **P0 空白时段未判定。** `segAtFrame` 改为段外返回 -1（纯逻辑抽到 `frontend/src/segments.ts` 供 node 测试）；IDLE/UNKNOWN/间隙/未闭合（incomplete）/uncertain/rejected/低证据段显示「未判定」+状态原因，不沿用上一段指标与红白点。切分条优先渲染完整 segmentation（含 IDLE/UNKNOWN/候选段灰色斜纹）。
+4. **P1 时间轴 PTS 点选。** 进度条与切分条点击统一 `frameAtRatio(pose, ratio)` 复用 `frameAt(pose, seconds)`；段起止用 startTick/endTick，末段 endFrameExclusive=len 时映射 endTick 不截最后帧。VFR 用例已入 node 测试。
+5. **P1 参考带与镜像。** 图例改「偏出参考分布，不等同动作错误」；无评价/无可用指标关节点灰色不默认白；`mirror=true` 时 jointStatuses 按 SWAP 映射回原始左右；角度环绕指标显示「相对中位 ±x°」并注明偏移区间；单帧越界措辞降级为「低于/高于参考分布（单帧）」。
+6. **P2 AI 建议。** 重复偏差按相同 phase+metric+方向、不同完整 cycle（supported；旧人工段无 cycleStatus 按已审）汇总，候选/未闭合不计；提示词补证据帧、attempt/cycle、闭合状态、切分/评价修订与锚点来源；修正或重跑后旧建议按 evaluationRevision 标过期，无评价/处理中/待重算不生成；换 API origin 不复用旧 Key，错误信息剥离密钥回显。
+
+契约保持：后端唯一计算源，前端不计圈判分；置信度不是得分；P10–P90 描述性、总分 null；UI 区分候选圈/已确认完整圈并展示 supported/uncertain/rejected 与原因，数据缺失如实显示。
+
+验证：Python 68 项、timeline/segments node 8 项、前端 build 通过。真实导入合格片段（315 帧/302 有骨架）端到端：骨架→切分未配置状态明确→frame-metrics 200；另用不入库的测试假切分器跑通 IMAGE 对照提取→评价→锚点修正重算（窗口与 revision 均更新、原版归档）全链。未做 Windows 实机与 ≥3 圈/失败/遮挡/VFR 联调验收（等你的切分代码）。
+
+待你提供：①纯 Python 推理入口按上签名打包（或告知模块路径，我改默认加载）；②版本化 KNN 模板/统计参数文件与 `templateVersion`/`parameterVersion` 取值；③`validated` 置位条件（冻结盲测通过后）；④uncertain 段是否应进评价（现进评价但 UI 未判定、coach 不计重复，如需改门控请定）。

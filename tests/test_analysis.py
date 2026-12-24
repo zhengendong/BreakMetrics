@@ -71,3 +71,35 @@ class FrameMetricsTests(unittest.TestCase):
         self.assertFalse(fm['frames'][1]['hasPose'])
         self.assertIsNone(fm['frames'][1]['metrics']['left_knee_angle'])
         self.assertNotIn('landmark.11.x',fm['frames'][0]['metrics'])
+
+
+class PipelineReportTests(unittest.TestCase):
+    def test_frame_metrics_without_evaluation(self):
+        pose = FrameMetricsTests()._pose()
+        fm = frame_metrics(pose, None)
+        self.assertEqual(fm['status'], 'no_evaluation')
+        self.assertFalse(fm['mirrorKnown'])
+        self.assertIsNotNone(fm['frames'][0]['metrics']['left_knee_angle'])
+        self.assertTrue(fm['metricMeta'])
+
+    def test_pending_correction_marks_stale_with_original(self):
+        ev = EvaluationViewTests()._evaluation()
+        report = analysis_report("example", ev, {"a1-c2-P_LEFT-1": 60})
+        view = report['evaluation']
+        self.assertTrue(view['stale'])
+        seg = view['segments'][0]
+        self.assertEqual(seg['segmentId'], 'a1-c2-P_LEFT-1')
+        self.assertEqual(seg['anchorFrame'], 60)
+        self.assertEqual(seg['originalAnchorFrame'], 62)
+
+    def test_cycles_candidate_vs_confirmed(self):
+        seg = {"segments": [], "episodes": [], "cycles": [
+            {"attemptId": 1, "cycleId": 1, "startFrame": 0,
+             "closureFrame": 30, "status": "supported", "reasons": []},
+            {"attemptId": 1, "cycleId": 2, "startFrame": 30,
+             "closureFrame": None, "status": "incomplete",
+             "reasons": ["未闭合"]}]}
+        report = analysis_report("example", None, segmentation=seg)
+        self.assertEqual(report['cycles']['candidateCycles'], 2)
+        self.assertEqual(report['cycles']['confirmedCycles'], 1)
+        self.assertIsNone(report['score'])

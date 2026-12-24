@@ -23,7 +23,7 @@ function Advice({text}:{text:string}){
   })}</div>;
 }
 
-export function CoachPanel({clipId,hasEvaluation}:{clipId:string;hasEvaluation:boolean}){
+export function CoachPanel({clipId,hasEvaluation,evaluationRevision,blockedReason}:{clipId:string;hasEvaluation:boolean;evaluationRevision:string|null;blockedReason:string|null}){
   const [cfg,setCfg]=useState<CoachConfig|null>(null);
   const [provider,setProvider]=useState('deepseek');
   const [baseUrl,setBaseUrl]=useState(PRESETS[1].baseUrl);
@@ -32,6 +32,7 @@ export function CoachPanel({clipId,hasEvaluation}:{clipId:string;hasEvaluation:b
   const [showConfig,setShowConfig]=useState(false);
   const [prompt,setPrompt]=useState<CoachPrompt|null>(null);
   const [advice,setAdvice]=useState('');
+  const [adviceRevision,setAdviceRevision]=useState<string|null>(null);
   const [busy,setBusy]=useState('');
   const [err,setErr]=useState('');
   useEffect(()=>{let live=true;
@@ -45,6 +46,8 @@ export function CoachPanel({clipId,hasEvaluation}:{clipId:string;hasEvaluation:b
       api.coachPrompt(clipId).then(p=>{if(live)setPrompt(p)}).catch(()=>{});
     return()=>{live=false};
   },[clipId]);
+  const adviceStale=!!advice&&adviceRevision!==evaluationRevision;
+  useEffect(()=>{setPrompt(null);},[evaluationRevision]);
   const fail=(e:unknown)=>setErr(e instanceof Error?e.message:'操作失败');
   function pickPreset(id:string){
     setProvider(id);
@@ -56,6 +59,8 @@ export function CoachPanel({clipId,hasEvaluation}:{clipId:string;hasEvaluation:b
     try{
       const c=await api.saveCoachConfig({provider,baseUrl,model,apiKey,clearKey});
       setCfg(c);setApiKey('');setShowConfig(!c.configured);
+      if(!c.configured&&!clearKey)
+        setErr('API 地址已更换，旧服务商的 Key 不会复用，请填入新地址对应的 Key 后保存。');
     }catch(e){fail(e);}finally{setBusy('');}
   }
   async function togglePrompt(){
@@ -68,7 +73,7 @@ export function CoachPanel({clipId,hasEvaluation}:{clipId:string;hasEvaluation:b
     if(!cfg?.configured){setShowConfig(true);
       setErr('尚未配置 AI 接口：先填写 API 地址、模型名和你自己的 API Key 并保存。');return;}
     setBusy('generate');setErr('');
-    try{const r=await api.coachGenerate(clipId);setAdvice(r.advice);}
+    try{const r=await api.coachGenerate(clipId);setAdvice(r.advice);setAdviceRevision(r.evaluationRevision);}
     catch(e){fail(e);}finally{setBusy('');}
   }
   return <section className="box coach">
@@ -79,11 +84,12 @@ export function CoachPanel({clipId,hasEvaluation}:{clipId:string;hasEvaluation:b
     <p className="phase-hint">AI 只解读上方已测参数（阶段偏差与参考区间），不参与测量与判定，
       不给总分。发送内容只有结构化参数，不含视频；API Key 只保存在本机。</p>
     {!hasEvaluation&&<p className="empty">当前片段尚无阶段评价参数，评价完成后这里可生成建议。</p>}
+    {hasEvaluation&&blockedReason&&<p className="frame-missing" role="status">{blockedReason}，暂不生成建议。</p>}
     <div className="row">
-      <button className="primary" disabled={!hasEvaluation||busy==='generate'}
+      <button className="primary" disabled={!hasEvaluation||!!blockedReason||busy==='generate'}
         onClick={()=>void generate()}>
         {busy==='generate'?'生成中…':advice?'重新生成建议':'生成建议'}</button>
-      <button disabled={!hasEvaluation||busy==='prompt'} onClick={()=>void togglePrompt()}>
+      <button disabled={!hasEvaluation||!!blockedReason||busy==='prompt'} onClick={()=>void togglePrompt()}>
         {prompt?'收起提示词':'查看将发送的提示词'}</button>
       <button onClick={()=>setShowConfig(!showConfig)}>
         {showConfig?'收起配置':'接口配置'}</button>
@@ -112,7 +118,10 @@ export function CoachPanel({clipId,hasEvaluation}:{clipId:string;hasEvaluation:b
       {cfg?.source==='env'&&<p className="phase-hint">当前配置来自环境变量，界面保存的配置会被环境变量覆盖。</p>}
     </div>}
     {err&&<p role="alert" className="warning">{err}</p>}
-    {advice&&<Advice text={advice}/>}
+    {advice&&<div className={adviceStale?'advice-stale':''}>
+      {adviceStale&&<p className="frame-missing" role="status">以下建议基于上一版评价数据，
+        锚点修正/重新分析后已过期，请重新生成。</p>}
+      <Advice text={advice}/></div>}
     {prompt&&<div className="coach-prompt">
       <p className="phase-hint">{prompt.note}</p>
       {prompt.messages.map((m,i)=><div key={i}>

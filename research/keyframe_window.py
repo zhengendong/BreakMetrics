@@ -77,10 +77,17 @@ def raw_features(data,i,mirror,scale,mask=()):
         out[f"landmark.{k}.x"]=d(P[k],H,0);out[f"landmark.{k}.y"]=d(P[k],H,1)
     return out
 
-def key_window(ticks,start,end,clock):
-    """Anchor and subsequent few frames inside the phase; never average whole phase."""
-    if not 0<=start<end<len(ticks):raise ValueError("Invalid phase segment")
-    dur=(ticks[end]-ticks[start])/clock
+def key_window(ticks,start,end,clock,end_tick=None):
+    """Anchor and subsequent few frames inside the phase; never average whole phase.
+
+    ``end`` is exclusive and may equal len(ticks) for the final segment;
+    its duration then comes from ``end_tick`` (the clip end tick), never
+    truncated to the last frame's start.
+    """
+    if not 0<=start<end<=len(ticks):raise ValueError("Invalid phase segment")
+    if end==len(ticks) and end_tick is None:
+        end_tick=ticks[-1]+(ticks[-1]-ticks[-2] if len(ticks)>1 else clock//30)
+    dur=((ticks[end] if end<len(ticks) else end_tick)-ticks[start])/clock
     span=min(SETTINGS["max_window_seconds"],dur*SETTINGS["max_window_phase_fraction"])
     return [i for i in range(start,min(end,start+SETTINGS["max_window_frames"])) if (ticks[i]-ticks[start])/clock<=span+1e-9]
 

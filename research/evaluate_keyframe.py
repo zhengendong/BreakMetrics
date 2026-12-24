@@ -17,16 +17,20 @@ def evaluate(primary,comparison,manifest,profile,reference):
     ticks=[t for t,_ in primary["frames"]]
     if ticks!=[t for t,_ in comparison["frames"]]:raise ValueError("Different source frame timeline")
     if type(manifest.get("mirror")) is not bool:raise ValueError("Explicit rotation mirror mapping is required")
-    if manifest.get("anchor_source") not in ("manual_reviewed","automatic_validated"):
+    # experimental automatic is labelled as such; it is never upgraded to
+    # automatic_validated before the frozen blind test passes.
+    if manifest.get("anchor_source") not in ("manual_reviewed","automatic_validated","automatic_experimental"):
         raise ValueError("Stage anchor provenance is required")
     if not manifest.get("segments"):raise ValueError("At least one observed segment is required")
-    scale=estimate_scale(primary,manifest.get("scale_frames",[]))
+    # scale_px override: anchor-correction recompute reuses the original
+    # fixed scale so only the corrected windows change.
+    scale=manifest.get("scale_px") or estimate_scale(primary,manifest.get("scale_frames",[]))
     mask={int(i):tuple(v) for i,v in manifest.get("masked_points",{}).items()}
     results=[]
     for seg in manifest["segments"]:
         phase=seg["phase"];start=seg["start_frame"];end=seg["end_frame"]
         if phase not in PHASES:raise ValueError(f"Invalid phase: {phase}")
-        idx=key_window(ticks,start,end,primary["timebase"])
+        idx=key_window(ticks,start,end,primary["timebase"],primary.get("endTick"))
         px={i:raw_features(primary,i,manifest["mirror"],scale,mask.get(i,()))for i in idx}
         py={i:raw_features(comparison,i,manifest["mirror"],scale,mask.get(i,()))for i in idx}
         values={}
@@ -43,17 +47,28 @@ def evaluate(primary,comparison,manifest,profile,reference):
             else:o["deviation"]="unavailable"
             values[key]=o
         results.append({"attempt":seg.get("attempt"),"cycle":seg.get("cycle"),"phase":phase,
+                        "segment_id":seg.get("segment_id"),
                         "phase_status":seg.get("phase_status","observed_candidate"),
+                        "cycle_status":seg.get("cycle_status"),
+                        "anchor_source":seg.get("anchor_source") or manifest["anchor_source"],
+                        "anchor_confidence":seg.get("anchor_confidence"),
+                        "anchor_corrected":bool(seg.get("anchor_corrected")),
+                        "original_anchor_frame":seg.get("original_anchor_frame"),
+                        "segment_start_frame":seg.get("segment_start_frame",start),
                         "anchor_frame":start,"end_frame":end,"anchor_s":ticks[start]/primary["timebase"],
                         "window_frames":idx,"metrics":values})
+    limitations=["Phase boundaries supplied by an independent reviewer or a separately validated detector; no automatic count here.",
+                 "Reference ranges are descriptive 2D projection observations, not pass/fail limits.",
+                 "A mismatch or missing pose must not be equated with a dancer's error."]
+    if manifest["anchor_source"]=="automatic_experimental":
+        limitations.insert(0,"Anchors come from the experimental automatic segmenter, not yet validated on the frozen blind set.")
     return {"status":"independent_pilot_diagnostic_not_score","score":None,
             "reference_version":reference["reference_version"],"anchor_source":manifest["anchor_source"],
+            "segmentation_revision":manifest.get("segmentation_revision"),
             "model_sha256":expected_model,"source_sha256":primary["clip_sha256"],"scale_px":scale,
             "primary_roi":primary.get("roi"),"comparison_roi":comparison.get("roi"),
             "mirror":manifest["mirror"],"results":results,
-            "limitations":["Phase boundaries supplied by an independent reviewer or a separately validated detector; no automatic count here.",
-                           "Reference ranges are descriptive 2D projection observations, not pass/fail limits.",
-                           "A mismatch or missing pose must not be equated with a dancer's error."]}
+            "limitations":limitations}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("video_pose",type=Path);p.add_argument("image_pose",type=Path);p.add_argument("segments",type=Path);p.add_argument("--profile",type=Path,default=Path("standards/flare/action-profile.json"));p.add_argument("--reference",type=Path,default=Path("standards/flare/reference/v0.1.0-pilot.json"));p.add_argument("--out",type=Path,required=True);a=p.parse_args()

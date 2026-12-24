@@ -1,9 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {api,type AnalysisReport,type FrameMetrics,type Job,type Marker,type Point,type Pose} from './api';
-import {frameAt,seekTime,visible} from './timeline';
+import {frameAt,frameAtRatio,seekTime,visible} from './timeline';
 import './studio.css';
-import {EvaluationPanel,jointStatuses,PhaseLegend,PhaseStrip,segAtFrame,type JointStatus} from './EvaluationPanel';
+import {anchorBadge,CYCLE_STATUS_LABEL,EvaluationPanel,jointStatuses,PIPELINE_LABEL,PhaseLegend,PhaseStrip,segAtFrame,segTitle,type JointStatus,type StripSegment} from './EvaluationPanel';
 import {CoachPanel} from './CoachPanel';
 
 const edges=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[24,26],[25,27],[26,28],[27,29],[28,30],[29,31],[30,32],[27,31],[28,32]];
@@ -18,12 +18,12 @@ function layer(canvas:HTMLCanvasElement,p:Point[]|null,show:boolean,status:Recor
   for(const [a,b] of edges){if(!good(a)||!good(b))continue;
     ctx.strokeStyle=left.has(b)?'#81f5cd':right.has(b)?'#ffb96b':'#f0fc70';ctx.beginPath();ctx.moveTo(...xy(a));ctx.lineTo(...xy(b));ctx.stroke();
   }
-  // Joint dot colour = stage-summary status: white normal, red outside
-  // the reference band, grey evidence-insufficient. Red dots drawn larger
-  // with a dark rim so they read at a glance while scrubbing.
+  // Joint dot colour = stage-summary status: white inside the reference
+  // band, red outside it, grey when unjudged / no usable metric (never
+  // default white). Red dots drawn larger with a dark rim.
   for(let i=11;i<p.length;i++)if(good(i)){
-    const st=status[i];
-    ctx.fillStyle=st==='out'?'#ff3b30':st==='na'?'#9aa5a1':'#ffffff';
+    const st=status[i]??'na';
+    ctx.fillStyle=st==='out'?'#ff3b30':st==='ok'?'#ffffff':'#9aa5a1';
     ctx.beginPath();ctx.arc(...xy(i),Math.max(st==='out'?4:2.5,w/(st==='out'?240:420)),0,Math.PI*2);ctx.fill();
     if(st==='out'){ctx.lineWidth=1.5;ctx.strokeStyle='#2b0d0b';ctx.stroke();}
   }
@@ -35,7 +35,19 @@ function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void
   const [report,setReport]=useState<AnalysisReport|null>(null),[frameMetrics,setFrameMetrics]=useState<FrameMetrics|null>(null),[curFrame,setCurFrame]=useState(0),[markers,setMarkers]=useState<Marker[]>([]),[overlay,setOverlay]=useState(true),[playing,setPlaying]=useState(false),[ed,setEd]=useState(false),[roi,setROI]=useState<number[]|null>(null),[err,setErr]=useState(''),[isSaving,saveBusy]=useState(false);
   const drag=useRef<[number,number]|null>(null), saving=useRef(false);
   const setMessage=(e:unknown)=>setErr(e instanceof Error?e.message:'操作失败');
-  useEffect(()=>{let live=true;api.analysis(job.id).then(r=>{if(live)setReport(r)}).catch(()=>{});api.frameMetrics(job.id).then(r=>{if(live)setFrameMetrics(r)}).catch(()=>{});api.markers(job.id).then(x=>{if(live)setMarkers(x)}).catch(setMessage);return()=>{live=false}},[job.id]);
+  const refreshReport=()=>{api.analysis(job.id).then(setReport).catch(()=>{});api.frameMetrics(job.id).then(setFrameMetrics).catch(()=>{});};
+  useEffect(()=>{refreshReport();api.markers(job.id).then(setMarkers).catch(setMessage);},[job.id]);
+  // Later pipeline stages finish after the skeleton: refresh the report
+  // whenever the stage moves so segmentation/evaluation appear in place.
+  useEffect(()=>{if(job.pipeline)refreshReport();},[job.status,job.pipeline?.stage]);
+  async function waitReady(){
+    for(let i=0;i<240;i++){
+      const j=await api.job(job.id);
+      if(j.status==='ready'||j.status==='failed'){refreshReport();return j;}
+      await new Promise(r=>setTimeout(r,600));
+    }
+    refreshReport();return null;
+  }
   function refresh(f:number){const row=pose.frames[f];setCurFrame(f);
     if(index.current)index.current.textContent=time(row[0]/pose.timebase)+' · 第 '+(f+1)+' / '+pose.frames.length+' 帧';
     if(slider.current)slider.current.value=String(f);
@@ -85,10 +97,26 @@ function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void
   function dragTo(e:React.PointerEvent<HTMLDivElement>){if(!ed||!drag.current)return;const [x,y]=coords(e),[a,b]=drag.current;setROI([Math.min(x,a),Math.min(y,b),Math.max(x,a),Math.max(y,b)]);}
   useEffect(()=>{
     const segs=report?.evaluation?.segments;
-    statusRef.current=segs?.length?jointStatuses(segs[segAtFrame(segs,curFrame)]):{};
+    const idx=segs?.length?segAtFrame(segs,curFrame):-1;
+    statusRef.current=idx>=0?jointStatuses(segs![idx],!!report?.evaluation?.mirror):{};
     if(frameAvailable.current)refresh(fi.current);
   },[report,curFrame]);
   const jump=(d:number)=>seek((target.current??fi.current)+d);
+  // Strip prefers the full segmentation (IDLE/UNKNOWN/candidate segments
+  // included, grey); evaluation segments are the fallback for legacy clips.
+  const stripSegments:StripSegment[]=report?.segmentation?.segments.length
+    ?report.segmentation.segments.map(s=>({phase:s.phase,
+      phaseLabel:s.phaseLabel,startFrame:s.startFrame,
+      endFrameExclusive:s.endFrameExclusive,anchorFrame:s.anchorFrame,
+      cycle:s.cycle,cycleStatus:s.cycleStatus,evidenceStatus:s.evidenceStatus,
+      title:`${s.phaseLabel} · 帧 ${s.startFrame+1}–${s.endFrameExclusive} · `+
+        (CYCLE_STATUS_LABEL[s.cycleStatus]??s.cycleStatus)}))
+    :(report?.evaluation?.segments??[]).map(s=>({phase:s.phase,phaseLabel:s.phaseLabel,
+      startFrame:s.startFrame,endFrameExclusive:s.endFrameExclusive,
+      anchorFrame:s.anchorFrame,cycle:s.cycle,cycleStatus:s.cycleStatus,
+      evidenceStatus:s.evidenceStatus,
+      title:`${segTitle(s)} · 帧 ${s.startFrame+1}–${s.endFrameExclusive} · ${anchorBadge(s)}`+
+        (s.cycleStatus?' · '+(CYCLE_STATUS_LABEL[s.cycleStatus]??s.cycleStatus):'')}));
   async function apply(){if(!roi)return;try{const {id}=await api.crop(job.id,roi);onNew(id)}catch(e){setMessage(e)}}
   return <><div className="workspace">
     <section className="screen">
@@ -110,24 +138,24 @@ function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void
           <div className="progress-bar" role="slider" aria-label="视频进度条，点击跳转"
             aria-valuenow={curFrame+1} aria-valuemax={pose.frames.length}
             onPointerDown={e=>{const r=e.currentTarget.getBoundingClientRect();
-              seek(Math.round(Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*(pose.frames.length-1)));}}>
+              seek(frameAtRatio(pose,(e.clientX-r.left)/r.width));}}>
             <div className="progress-fill" style={{width:(pose.frames[curFrame][0]/pose.endTick*100)+'%'}}/>
             {markers.map(m=><span key={m.label+m.frame} className="marker-tick"
               style={{left:(pose.frames[m.frame][0]/pose.endTick*100)+'%'}} title={m.label+' 帧 '+(m.frame+1)}/>)}
           </div>
-          {report?.evaluation
-            ?<PhaseStrip segments={report.evaluation.segments} pose={pose} curFrame={curFrame} onSeek={seek}/>
-            :<div className="phase-strip empty-strip">阶段切分待算法产出</div>}
+          {stripSegments.length
+            ?<PhaseStrip segments={stripSegments} pose={pose} curFrame={curFrame} onSeek={seek}/>
+            :<div className="phase-strip empty-strip">{report?.pipeline?.segmentation.message??'阶段切分待算法产出'}</div>}
           <div className="playhead" style={{left:(pose.frames[curFrame][0]/pose.endTick*100)+'%'}}/>
         </div>
         <input ref={slider} className="frame-slider" type="range" min="0" max={pose.frames.length-1} defaultValue="0" aria-label="逐帧时间轴" onInput={e=>seek(+e.currentTarget.value)}/>
         <div className="times"><span>0.000 s</span><span>{time(pose.endTick/pose.timebase)}</span></div>
-        {report?.evaluation&&<PhaseLegend/>}
+        {stripSegments.length>0&&<PhaseLegend/>}
       </div>
       <div className="panelhead small"><span ref={quality}/>
-        <span className="joint-legend"><i className="dot ok"/>白点=该关节参数在参考范围内
-        <i className="dot out"/>红点=超出参考范围（不标准）
-        <i className="dot na"/>灰点=证据不足</span></div>
+        <span className="joint-legend"><i className="dot ok"/>白点=该关节参数在参考分布内
+        <i className="dot out"/>红点=偏出参考分布，不等同动作错误
+        <i className="dot na"/>灰点=未判定/证据不足</span></div>
     </section>
     <aside>
       <section className="box"><h2>动作标记</h2><p>在原片上找到关键帧，标记后可一键回看。</p>
@@ -138,29 +166,44 @@ function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void
       <section className="box"><h2>分析对象</h2><p>{job.roi?'已在选区内推理。':'默认识别单人。如果有人经过，可框选舞者活动范围后重新分析。'}</p>
         <div className="row"><button onClick={()=>{v.current?.pause();setEd(!ed);setROI(null)}}>{ed?'取消框选':'框选分析区域'}</button>{ed&&<button className="primary" disabled={!roi} onClick={()=>void apply()}>重新分析</button>}</div>
       </section>
-      <EvaluationPanel report={report} frameMetrics={frameMetrics} curFrame={curFrame} onSeek={seek} onCorrect={(i,frame)=>{
-        const segs=report?.evaluation?.segments??[];
-        const corrections:Record<number,number>={};
-        segs.forEach((s,j)=>{if(s.anchorCorrected&&j!==i)corrections[j]=s.anchorFrame});
-        if(frame!==null)corrections[i]=Math.max(0,Math.min(pose.frames.length-1,frame));
-        api.saveAnchors(job.id,corrections)
-          .then(()=>api.analysis(job.id)).then(r=>{setReport(r);
-            const f=r.evaluation?.segments[i]?.anchorFrame;if(f!==undefined)seek(f);})
-          .catch(setMessage);
-      }}/>
+      <EvaluationPanel report={report} frameMetrics={frameMetrics} curFrame={curFrame} onSeek={seek}
+        onReanalyze={()=>{setErr('');api.reanalyze(job.id).then(()=>waitReady()).catch(setMessage);}}
+        onCorrect={(segmentId,frame)=>{
+          setErr('');
+          api.saveAnchor(job.id,segmentId,
+            frame===null?null:Math.max(0,Math.min(pose.frames.length-1,frame)))
+            .then(()=>waitReady())
+            .then(()=>api.analysis(job.id))
+            .then(r=>{setReport(r);
+              const f=r.evaluation?.segments.find(s=>s.segmentId===segmentId)?.anchorFrame;
+              if(f!==undefined)seek(f);})
+            .catch(setMessage);
+        }}/>
       {err&&<p role="alert" className="warning">{err}</p>}
     </aside>
   </div>
-  <CoachPanel clipId={job.id} hasEvaluation={!!report?.evaluation?.segments.length}/></>;
+  <CoachPanel clipId={job.id}
+    hasEvaluation={!!report?.evaluation?.segments.length}
+    evaluationRevision={report?.evaluation?.evaluationRevision??null}
+    blockedReason={job.status==='processing'?'评价仍在处理中，完成后才能生成建议'
+      :report?.evaluation?.stale?(report.evaluation.staleReason??'待重新分析')
+      :null}/></>;
 }
 function App(){
   const [jobs,setJobs]=useState<Job[]>([]),[selected,pick]=useState<string|null>(null),[job,setJob]=useState<Job|null>(null),[pose,setPose]=useState<Pose|null>(null),[importing,imp]=useState(false),[error,err]=useState('');
   const file=useRef<HTMLInputElement>(null);
   async function list(){const j=await api.list();setJobs(j);return j;}
   useEffect(()=>{let active=true;list().then(j=>{if(active&&j.length)pick(j[0].id)}).catch(e=>err(e.message));return()=>{active=false}},[]);
-  useEffect(()=>{if(!selected)return;let active=true,timer:number|undefined;
+  useEffect(()=>{if(!selected)return;let active=true,timer:number|undefined,poseLoaded=false;
     setJob(null);setPose(null);err('');
-    const poll=async()=>{try{const j=await api.job(selected);if(!active)return;setJob(j);if(j.status==='ready'){const p=await api.pose(selected);if(active)setPose(p);void list().catch(()=>{});}else if(j.status==='failed'){void list().catch(()=>{});}else timer=window.setTimeout(poll,550);}catch(e){if(active)err(e instanceof Error?e.message:'读取失败');}};
+    // Skeleton previews as soon as pose.json exists; polling continues
+    // through segmentation/evaluation so later stages land in place and
+    // a later failure never hides the skeleton.
+    const poll=async()=>{try{const j=await api.job(selected);if(!active)return;setJob(j);
+      if(!poseLoaded){try{const p=await api.pose(selected);if(active){setPose(p);poseLoaded=true;}}catch{/* not extracted yet */}}
+      if(j.status==='ready'||j.status==='failed'){void list().catch(()=>{});}
+      else timer=window.setTimeout(poll,650);
+    }catch(e){if(active)err(e instanceof Error?e.message:'读取失败');}};
     void poll();return()=>{active=false;window.clearTimeout(timer)};
   },[selected]);
   async function upload(f?:File){if(!f)return;if(f.size>150*1024*1024){err('文件不能超过 150 MB');return;}imp(true);err('');try{const {id}=await api.start(f);pick(id);void list().catch(()=>{});}catch(e){err(e instanceof Error?e.message:'导入失败')}finally{imp(false);if(file.current)file.current.value='';}}
@@ -177,9 +220,9 @@ function App(){
     </div>
     {error&&<p role="alert" className="warning">{error}</p>}
     {job?.status==='failed'&&<div className="placeholder" role="alert"><h2>处理失败</h2><p>{job.error}</p></div>}
-    {selected&&!pose&&job?.status!=='failed'&&<div className="placeholder" role="status"><h2>{job?.status==='processing'?'正在生成骨架':'正在准备片段'}</h2><p>{job?.processed?'已处理 '+job.processed+' 帧'+(job.total?' / '+job.total:''):'首版在 CPU 上运行，处理时请保持页面开启。'}</p></div>}
+    {selected&&!pose&&job?.status!=='failed'&&<div className="placeholder" role="status"><h2>{job?.pipeline?'流水线：'+(PIPELINE_LABEL[job.pipeline.stage]??job.pipeline.stage):'正在准备片段'}</h2><p>{job?.processed?'已处理 '+job.processed+' 帧'+(job.total?' / '+job.total:''):'首版在 CPU 上运行，处理时请保持页面开启。骨架生成后即可预览，后续切分/评价在后台继续。'}</p></div>}
     {!selected&&<div className="placeholder"><h2>导入一段练习视频</h2><p>建议固定正面机位、全身入镜。视频、骨架和标记仅保存在运行工作台的电脑。</p></div>}
-    {pose&&job?.status==='ready'&&<Workbench key={job.id} pose={pose} job={job} onNew={pick}/>}
+    {pose&&job&&job.status!=='failed'&&<Workbench key={job.id} pose={pose} job={job} onNew={pick}/>}
     <footer>2D 投影不等于真实三维角度。视频不离开本机；仅当你配置 AI 接口并点击生成时，结构化参数才会发送给你选择的服务商。</footer>
     </main>
   </>;

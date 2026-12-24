@@ -17,6 +17,13 @@ def model_provenance(model: Path):
     digest=hashlib.sha256(model.read_bytes()).hexdigest()
     return {"name":MODEL_WEIGHTS.get(digest,"未识别模型"),"sha256":digest}
 
+def file_sha256(path: Path):
+    digest=hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda:f.read(1024*1024),b""):
+            digest.update(block)
+    return digest.hexdigest()
+
 
 def crop_box(width, height, roi):
     if roi is None:
@@ -128,6 +135,65 @@ def process(source: Path, proxy: Path, model: Path, roi, progress):
         out=[round(Fraction(f.pts)*f.time_base*CLOCK) for f in check.decode(video=0)]
     if out != [x[0] for x in frames]:
         raise ValueError("播放副本的帧时间戳不匹配，已停止而非展示错位骨架")
+    provenance={**provenance,"running_mode":"VIDEO",
+                "roi_mode":"fixed_clip" if roi else "full_frame"}
     return {"timebase":CLOCK,"width":w,"height":h,"endTick":frames[-1][0]+last_delta,
             "frames":frames,"detected":sum(x[1] is not None for x in frames),
-            "roi":roi,"pose_model":provenance}
+            "roi":roi,"pose_model":provenance,"clip_sha256":file_sha256(source)}
+
+def extract_image_pose(source: Path, video_pose: dict, model: Path, roi=None):
+    """IMAGE-mode comparison extraction reusing a finished VIDEO result.
+
+    Same source, same Heavy weights, same frame timeline and geometry as
+    ``video_pose`` -- the pairing research.evaluate_keyframe requires.
+    Only the IMAGE pass runs; VIDEO extraction/encoding is not repeated.
+    """
+    import av
+    import mediapipe as mp
+    if not model.is_file():
+        raise ValueError("MediaPipe 模型文件未安装")
+    provenance=model_provenance(model)
+    if provenance["name"]!="MediaPipe Pose Landmarker Heavy":
+        raise ValueError("IMAGE 对照提取需要与参考参数一致的 Heavy 权重")
+    if video_pose.get("pose_model",{}).get("sha256")!=provenance["sha256"]:
+        raise ValueError("VIDEO 与 IMAGE 两路模型权重不一致")
+    source_hash=file_sha256(source)
+    if video_pose.get("clip_sha256") and video_pose["clip_sha256"]!=source_hash:
+        raise ValueError("源视频哈希与 VIDEO 结果不一致")
+    w,h=video_pose["width"],video_pose["height"]
+    l,t,r,b=crop_box(w,h,roi)
+    opts=mp.tasks.vision.PoseLandmarkerOptions(
+        base_options=mp.tasks.BaseOptions(model_asset_path=str(model),
+                                       delegate=mp.tasks.BaseOptions.Delegate.CPU),
+        running_mode=mp.tasks.vision.RunningMode.IMAGE,num_poses=1)
+    frames=[];first_pts=None
+    with av.open(str(source)) as src, mp.tasks.vision.PoseLandmarker.create_from_options(opts) as tracker:
+        if not src.streams.video:
+            raise ValueError("没有可解码的视频轨道")
+        for i,f in enumerate(src.decode(src.streams.video[0])):
+            if f.pts is None or not f.time_base:
+                raise ValueError("视频缺少逐帧时间戳")
+            absolute=Fraction(f.pts)*f.time_base
+            if first_pts is None:
+                first_pts=absolute
+            tick=round((absolute-first_pts)*CLOCK)
+            if i>=len(video_pose["frames"]) or tick!=video_pose["frames"][i][0]:
+                raise ValueError("IMAGE 对照提取时间轴与 VIDEO 结果不一致")
+            rgb=f.reformat(width=w,height=h,format="rgb24").to_ndarray()
+            img=mp.Image(image_format=mp.ImageFormat.SRGB,data=rgb[t:b,l:r].copy())
+            result=tracker.detect(img)
+            points=None
+            if result.pose_landmarks:
+                def point(p):
+                    q=((p.x*(r-l)+l)/w,(p.y*(b-t)+t)/h,p.visibility or 0)
+                    return [round(x,5) for x in q] if all(map(math.isfinite,q)) else None
+                points=[point(p) for p in result.pose_landmarks[0]]
+            frames.append([tick,points])
+    if len(frames)!=len(video_pose["frames"]):
+        raise ValueError("IMAGE 对照提取帧数与 VIDEO 结果不一致")
+    return {"timebase":video_pose["timebase"],"width":w,"height":h,
+            "endTick":video_pose["endTick"],"frames":frames,
+            "detected":sum(x[1] is not None for x in frames),
+            "roi":roi,"clip_sha256":source_hash,
+            "pose_model":{**provenance,"running_mode":"IMAGE",
+                          "roi_mode":"fixed_clip" if roi else "full_frame"}}

@@ -29,8 +29,8 @@ SYSTEM_PROMPT = (
     "证据不足（unavailable）的指标不得当作动作错误。\n"
     "2. 不得给总分、等级或扣分；偏出参考区间只表示与示范分布有偏差。\n"
     "3. 引用具体阶段（起步/接圈第几圈/方位）和具体数值支撑每条判断。\n"
-    "4. 建议必须具体可执行：练什么、怎么练、注意什么；优先处理跨圈重复出现的偏差，"
-    "单次偏出只作提醒。\n"
+    "4. 建议必须具体可执行：练什么、怎么练、注意什么；优先处理同一方位在多个"
+    "完整圈重复出现的偏差，单次偏出、候选圈或未闭合段只作提醒，不得当作跨圈重复。\n"
     "5. 中文输出，分三部分：主要问题 / 可能原因 / 训练建议。"
     "可能原因要标明是推测，并给出可自查的验证方法。"
 )
@@ -91,8 +91,14 @@ def save_config(runtime: Path, data: dict) -> dict:
     if data.get("clearKey"):
         key = ""
     elif not key:
-        # Blank key field keeps the previously saved key (never echoed back).
-        key = current.get("apiKey") or ""
+        # Blank key field keeps the previously saved key (never echoed
+        # back) -- but only for the same API origin. Switching provider
+        # address must never silently reuse another provider's credential.
+        old = urlsplit(str(current.get("baseUrl") or ""))
+        if (old.scheme, old.netloc) == (parts.scheme, parts.netloc):
+            key = current.get("apiKey") or ""
+        else:
+            key = ""
     out = {"provider": provider, "baseUrl": base, "model": model, "apiKey": key}
     runtime.mkdir(parents=True, exist_ok=True)
     path = runtime / CONFIG_NAME
@@ -127,24 +133,43 @@ def _metric_line(m):
     extra = ""
     if m["deviation"] != "inside" and m["outsideDistance"]:
         extra = f"，偏出 {_fmt(m['outsideDistance'], m['unit'])}"
+    if m["evidenceFrames"]:
+        extra += "，证据帧 " + "/".join(str(f + 1) for f in m["evidenceFrames"][:5])
     return f"  - {m['label']}：实测 {value}，{band}，{state}{extra}"
 
 
 def repeated_deviations(segments):
-    """Core metrics deviating the same direction in >=2 segments."""
+    """Same phase + same core metric + same direction, across distinct
+    complete cycles. Different phases of one cycle, and uncertain /
+    rejected / incomplete candidate cycles, never count as repetition.
+    Legacy manual segments carry no cycleStatus and count as reviewed.
+    """
     tally = {}
     for seg in segments:
+        if seg.get("cycleStatus") not in (None, "supported"):
+            continue
+        if seg.get("cycle") is None:
+            continue
         for m in seg["metrics"]:
             if m["core"] and m["deviation"] in ("below", "above"):
-                tally.setdefault((m["label"], m["deviation"]), 0)
-                tally[(m["label"], m["deviation"])] += 1
-    return [
-        {"label": label, "direction": "低于" if d == "below" else "高于", "segments": n}
-        for (label, d), n in sorted(tally.items(), key=lambda kv: -kv[1]) if n >= 2
+                key = (seg["phase"], seg["phaseLabel"], m["key"],
+                       m["label"], m["deviation"])
+                tally.setdefault(key, set()).add(
+                    (seg.get("attempt"), seg["cycle"]))
+    out = [
+        {"phase": phase, "phaseLabel": phase_label, "key": metric_key,
+         "label": label, "direction": "低于" if d == "below" else "高于",
+         "cycles": len(cycles),
+         "cycleList": sorted(c for _, c in cycles if c is not None)}
+        for (phase, phase_label, metric_key, label, d), cycles
+        in tally.items() if len(cycles) >= 2
     ]
+    return sorted(out, key=lambda r: -r["cycles"])
 
 
 def build_messages(evaluation: dict) -> list:
+    if evaluation.get("_stale") or evaluation.get("stale"):
+        raise CoachError("锚点已修正但指标待重新分析，旧数值不可用于生成建议")
     view = evaluation_view(evaluation)
     segments = view["segments"]
     if not segments:
@@ -154,13 +179,18 @@ def build_messages(evaluation: dict) -> list:
         "拍摄机位：正面中低机位（工作台拍摄规范）；2D 投影测量，不等于真实三维角度",
         f"参考分布版本：{view['referenceVersion'] or '未记录'}"
         "（标准示范者 P10–P90 描述性区间，非合格线）",
+        f"数据版本：切分修订 {view['segmentationRevision'] or '未记录'}，"
+        f"评价修订 {view['evaluationRevision'] or '未记录'}，"
+        f"锚点来源 {view['anchorSource'] or '未记录'}",
         f"阶段段数：{len(segments)}（起步 + 接圈各圈的后/左/前/右方位段）",
         "",
-        "跨段重复偏差（同一核心指标同方向偏出 ≥2 段）：",
+        "跨圈重复偏差（同一方位、同一核心指标、同方向，在 ≥2 个完整圈重复）：",
     ]
     repeated = repeated_deviations(segments)
     if repeated:
-        lines += [f"- {r['label']}在 {r['segments']} 个阶段段{r['direction']}参考区间"
+        lines += [f"- {r['phaseLabel']}的{r['label']}在第"
+                  f"{'/'.join(str(c) for c in r['cycleList'])}圈"
+                  f"{r['direction']}参考区间（{r['cycles']} 个完整圈）"
                   for r in repeated]
     else:
         lines.append("- 无")
@@ -169,8 +199,13 @@ def build_messages(evaluation: dict) -> list:
         stage = "起步" if seg["stage"] == "entry" else "接圈"
         cycle = f"第{seg['cycle']}圈" if seg["cycle"] else ""
         counts = seg["counts"]
+        closure = {"supported": "已确认完整圈", "uncertain": "候选圈·证据不足",
+                   "rejected": "候选圈·已拒绝", "incomplete": "未闭合",
+                   "not_applicable": "不适用"}.get(seg["cycleStatus"],
+                                                    "闭合状态未记录")
         lines.append(
-            f"【{stage}{cycle} · {seg['phaseLabel']}】"
+            f"【尝试{seg['attempt'] or 1} · {stage}{cycle} · {seg['phaseLabel']}"
+            f" · {closure} · 锚点帧{seg['anchorFrame'] + 1}】"
             f"可判 {counts['inside'] + counts['below'] + counts['above']} 项，"
             f"其中偏出 {counts['below'] + counts['above']} 项，"
             f"证据不足 {counts['unavailable']} 项")
@@ -193,6 +228,7 @@ def prompt_preview(evaluation: dict) -> dict:
     messages = build_messages(evaluation)
     return {
         "messages": messages,
+        "evaluationRevision": evaluation.get("evaluation_revision"),
         "note": "将发送给 AI 的全部内容：只有结构化参数，不含视频、不含源标识。",
     }
 
@@ -220,8 +256,10 @@ def generate(cfg: dict, messages: list, opener=None) -> str:
             detail = json.loads(e.read().decode("utf-8")).get("error", {}).get("message", "")
         except Exception:
             pass
+        # A provider echoing the credential must never leak it back out.
+        detail = str(detail).replace(cfg["apiKey"], "…")[:200]
         hint = "（多为 API Key 无效或模型名不对）" if e.code in (401, 403, 404) else ""
-        raise CoachError(f"AI 接口返回 {e.code}{hint}：{str(detail)[:200]}".rstrip("："))
+        raise CoachError(f"AI 接口返回 {e.code}{hint}：{detail}".rstrip("："))
     except (error.URLError, TimeoutError, OSError) as e:
         raise CoachError(f"连接 AI 接口失败（{type(e).__name__}），请检查 API 地址和网络后重试")
     except ValueError:
