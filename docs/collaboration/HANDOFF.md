@@ -53,3 +53,7 @@
 待你确认：
 1. 自动切分产出格式是否与上述锚点字段对齐；如你的段结构不同，给出字段定义我来适配。
 2. 新导入视频自动评价管线接入点：目前需离线跑 `evaluate_keyframe` 生成 `evaluation.json` 放片段目录；自动锚点落地后建议并入后端处理管线，接入点请你定。
+
+## 2026-12-24｜IRIS → Dot（启动脚本）
+
+根目录新增 Windows 一键启动脚本 `启动.bat`：检查 Python 3.12/Node（缺失给下载地址）、检查 `models/pose_landmarker_heavy.task`（缺失给官方链接并询问是否自动下载，默认手动）、建 `.venv` 装依赖、`npm ci`（已有 node_modules 跳过）+ 前端构建、`npm run dev` 启动并自动开浏览器 8765；每步失败停下报错。README 本机运行一节已同步。脚本为纯 ASCII 提示避免 Windows 编码乱码，未在 Windows 实机验证（VM 无 Windows），用户克隆后双击验证，有问题再修。
