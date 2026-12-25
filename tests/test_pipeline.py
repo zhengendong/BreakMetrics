@@ -82,6 +82,79 @@ class SegmenterConfigTests(unittest.TestCase):
                 "BREAKMETRICS_SEGMENTER": "os:getcwd",
                 "BREAKMETRICS_SEGMENTATION_TEMPLATE": "/nonexistent/tpl.json"})
 
+    def test_runtime_availability_is_separate_from_job_history(self):
+        runtime = pipeline.segmenter_runtime({})
+        self.assertFalse(runtime["available"])
+        self.assertIn("未安装/未配置", runtime["message"])
+
+
+class StaleJobStateTests(unittest.TestCase):
+    """Old not_configured job after the model lands (Dot P1, 2026-12-25)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.clip = Path(self.tmp.name)
+        self.stored = {
+            "stage": "not_configured",
+            "segmentation": {"status": "not_configured",
+                             "message": pipeline.NOT_CONFIGURED_MESSAGE},
+            "evaluation": {"status": "none",
+                           "message": "无自动切分，未生成阶段评价",
+                           "revision": None, "referenceVersion": None}}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_old_job_with_model_now_available_is_stale_not_missing(self):
+        status = pipeline.derive_pipeline(
+            self.clip, self.stored,
+            runtime={"available": True, "message": None})
+        self.assertTrue(status["modelAvailable"])
+        self.assertTrue(status["staleNotConfigured"])
+        self.assertIn("旧任务尚未切分，模型已就绪，请重新分析",
+                      status["segmentation"]["message"])
+        self.assertNotIn("未安装", status["segmentation"]["message"])
+        # Stored history is not mutated by display derivation.
+        self.assertEqual(self.stored["segmentation"]["message"],
+                         pipeline.NOT_CONFIGURED_MESSAGE)
+
+    def test_old_job_without_model_stays_not_configured(self):
+        status = pipeline.derive_pipeline(
+            self.clip, self.stored,
+            runtime={"available": False,
+                     "message": pipeline.NOT_CONFIGURED_MESSAGE})
+        self.assertFalse(status["staleNotConfigured"])
+        self.assertEqual(status["segmentation"]["message"],
+                         pipeline.NOT_CONFIGURED_MESSAGE)
+
+    def test_evaluating_never_inherits_old_not_configured(self):
+        (self.clip / "segmentation.json").write_text("{}")
+        stored = {**self.stored, "stage": "evaluating"}
+        status = pipeline.derive_pipeline(
+            self.clip, stored,
+            runtime={"available": True, "message": None})
+        self.assertEqual(status["segmentation"]["status"], "ready")
+        self.assertIsNone(status["segmentation"]["message"])
+        self.assertEqual(status["evaluation"]["status"], "pending")
+
+    def test_rerun_stage_snapshots_carry_current_state(self):
+        pose = make_pose()
+        write_image_pose(self.clip, pose)
+        seg = make_segmentation(pose)
+        snapshots = []
+        status = pipeline.run_pipeline(
+            self.clip, pose, self.clip / "input", self.clip / "model.task",
+            on_stage=lambda stage, snap: snapshots.append((stage, snap)),
+            segmenter=lambda p, t: copy.deepcopy(seg))
+        self.assertEqual(status["stage"], "done")
+        by_stage = dict(snapshots)
+        self.assertEqual(by_stage["segmenting"]["segmentation"]["status"],
+                         "pending")
+        evaluating = by_stage["evaluating"]
+        self.assertEqual(evaluating["segmentation"]["status"], "ready")
+        self.assertEqual(evaluating["evaluation"]["status"], "pending")
+        self.assertFalse(evaluating["staleNotConfigured"])
+
 
 class ContractTests(unittest.TestCase):
     def setUp(self):

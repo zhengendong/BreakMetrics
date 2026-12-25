@@ -188,13 +188,21 @@ export function EvaluationPanel({report,frameMetrics,curFrame,onSeek,onCorrect,o
        {frameRows.map(m=><MetricRow key={m.key} m={m} singleFrame/>)}
      </>}
   </>;
+  const staleOldJob=!!pipe?.staleNotConfigured;
   const pipelineBanner=pipe&&<div className="pipeline-banner" role="status">
-    <b>流水线：{PIPELINE_LABEL[pipe.stage]??pipe.stage}</b>
+    <b>流水线：{staleOldJob?'旧任务待重新分析'
+      :(PIPELINE_LABEL[pipe.stage]??pipe.stage)}</b>
     {pipe.segmentation.message&&<span>{pipe.segmentation.message}</span>}
+    {pipe.stage==='evaluating'&&pipe.segmentation.status==='ready'
+      &&<span>切分已就绪，评价处理中</span>}
     {pipe.evaluation.message&&pipe.stage!=='not_configured'
+      &&pipe.stage!=='evaluating'
       &&<span>{pipe.evaluation.message}</span>}
     {(pipe.stage==='not_configured'||pipe.stage==='failed'||pipe.stage==='done')&&
-      <button className="link" onClick={()=>onReanalyze('all')}>重跑切分和评价</button>}
+      (staleOldJob
+        ?<button className="primary" onClick={()=>onReanalyze('all')}>
+          重新分析（模型已就绪）</button>
+        :<button className="link" onClick={()=>onReanalyze('all')}>重跑切分和评价</button>)}
     {report.segmentation&&pipe.segmentation.status==='ready'&&(pipe.stage==='done'||pipe.stage==='failed')&&
       <button className="link" disabled={report.corrections?.status==='pending_reanalysis'}
         title={report.corrections?.status==='pending_reanalysis'?'锚点修正待重新分析，先完成修正重算或恢复原始锚点':undefined}
@@ -211,7 +219,9 @@ export function EvaluationPanel({report,frameMetrics,curFrame,onSeek,onCorrect,o
     <div className="analysis-heading"><h2>动作评价</h2>
       <span className="analysis-state">无阶段评价 · 不评分</span></div>
     {pipelineBanner}
-    <p>骨架已可逐帧预览。{pipe?.stage==='not_configured'
+    <p>骨架已可逐帧预览。{staleOldJob
+      ?'这是模型就绪前导入的旧任务，尚未切分；点上方“重新分析”即可生成阶段与参数。'
+      :pipe?.stage==='not_configured'
       ?'自动切分模型未安装/未配置，阶段与参数不会伪造生成；模型接入后点“重新分析”即可。'
       :'阶段切分与参数产出后在此显示。'}</p>
     {cyclesBlock}

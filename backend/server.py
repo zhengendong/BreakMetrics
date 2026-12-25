@@ -47,6 +47,16 @@ def load_if(path):
     return load(path) if path.is_file() else None
 
 
+def display_job(job_path):
+    """Job for display: pipeline annotated with current model runtime,
+    so a historical not_configured is not read as a missing model."""
+    job = load(job_path)
+    if job.get("pipeline"):
+        job["pipeline"] = pipeline.derive_pipeline(
+            job_path.parent, job["pipeline"])
+    return job
+
+
 # ------------------------------------------------------------ anchor store
 
 def load_anchors(clip_dir: Path, evaluation) -> dict:
@@ -177,10 +187,13 @@ class Store:
         self._pipeline(p, name, roi, data)
 
     def _pipeline(self, p, name, roi, pose, evaluation_only=False):
-        def on_stage(stage):
-            job = load_if(p / "job.json") or {}
-            pipe = job.get("pipeline") or {}
-            pipe["stage"] = stage
+        def on_stage(stage, snapshot=None):
+            if snapshot is not None:
+                pipe = snapshot
+            else:
+                job = load_if(p / "job.json") or {}
+                pipe = job.get("pipeline") or {}
+                pipe["stage"] = stage
             self._state(p, name, roi, "processing", pipeline=pipe)
         try:
             pipe = pipeline.run_pipeline(p, pose, p / "input", self.model,
@@ -374,12 +387,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/clips":
             jobs = sorted(self.server.store.root.glob("*/job.json"),
                           key=lambda p: p.stat().st_mtime, reverse=True)
-            return self.reply([load(x) for x in jobs[:100]])
+            return self.reply([display_job(x) for x in jobs[:100]])
         p, part = self.job(path)
         if p:
             job = load(p / "job.json")
             if part is None:
-                return self.reply(job)
+                return self.reply(display_job(p / "job.json"))
             if part == "markers":
                 return self.reply(load(p / "markers.json")
                                   if (p / "markers.json").exists() else [])

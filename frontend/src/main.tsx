@@ -41,8 +41,12 @@ function Workbench({job,pose,onNew}:{job:Job;pose:Pose;onNew:(clip:string)=>void
   // whenever the stage moves so segmentation/evaluation appear in place.
   useEffect(()=>{if(job.pipeline)refreshReport();},[job.status,job.pipeline?.stage]);
   async function waitReady(){
+    let lastStage:string|undefined;
     for(let i=0;i<240;i++){
       const j=await api.job(job.id);
+      // Refresh on every stage move so segmenting/evaluating (and the
+      // segmentation landing) show in place, not only at the end.
+      if(j.pipeline?.stage!==lastStage){lastStage=j.pipeline?.stage;refreshReport();}
       if(j.status==='ready'||j.status==='failed'){refreshReport();return j;}
       await new Promise(r=>setTimeout(r,600));
     }

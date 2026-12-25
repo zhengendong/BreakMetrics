@@ -29,6 +29,7 @@ descriptive and the total score stays null.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib
 import json
@@ -135,6 +136,23 @@ def load_segmenter(env=None):
     if not callable(func):
         raise ValueError(f"切分入口 {spec} 不可调用")
     return func, template_path
+
+
+def segmenter_runtime(env=None) -> dict:
+    """Whether segmentation can run *now*, independent of any job state.
+
+    A job recorded ``not_configured`` before a model was installed keeps
+    that historical stage; this is the current-runtime counterpart the
+    workbench needs to tell the two apart.
+    """
+    try:
+        load_segmenter(env)
+    except NotConfigured as e:
+        return {"available": False, "message": str(e)}
+    except Exception as e:  # configured but broken: not available either
+        return {"available": False,
+                "message": f"自动切分模型不可用：{e}"[:300]}
+    return {"available": True, "message": None}
 
 
 # ---------------------------------------------------------------- contract
@@ -341,12 +359,20 @@ def run_pipeline(clip_dir: Path, pose: dict, source: Path, model: Path,
     Returns the pipeline status dict stored on the job. Existing
     segmentation/evaluation artifacts survive any later-stage failure.
     """
-    notify = on_stage or (lambda stage: None)
-    status = {"stage": "segmenting",
+    notify = on_stage or (lambda stage, snapshot=None: None)
+    runtime = ({"available": True, "message": None} if segmenter is not None
+               else segmenter_runtime())
+    status = {"stage": "evaluating" if evaluation_only else "segmenting",
+              "modelAvailable": runtime["available"],
+              "modelMessage": runtime["message"],
+              "staleNotConfigured": False,
               "segmentation": {"status": "pending", "message": None},
               "evaluation": {"status": "pending", "message": None,
                              "revision": None, "referenceVersion": None}}
-    notify("evaluating" if evaluation_only else "segmenting")
+    # Full snapshot, never a bare stage: inheriting the previous job's
+    # segmentation/evaluation dicts is how a rerun displayed the old
+    # not_configured while already evaluating.
+    notify(status["stage"], copy.deepcopy(status))
     try:
         if evaluation_only:
             if not (clip_dir / "segmentation.json").is_file():
@@ -359,6 +385,8 @@ def run_pipeline(clip_dir: Path, pose: dict, source: Path, model: Path,
             seg = segmenter(pose, None)
     except NotConfigured as e:
         status["stage"] = "not_configured"
+        status["modelAvailable"] = False
+        status["modelMessage"] = str(e)
         status["segmentation"] = {"status": "not_configured",
                                   "message": str(e)}
         status["evaluation"] = {"status": "none",
@@ -412,7 +440,10 @@ def run_pipeline(clip_dir: Path, pose: dict, source: Path, model: Path,
                                 anchor_corrected=True,
                                 original_anchor_frame=prior.get("original_anchor_frame"))
     status["stage"] = "evaluating"
-    notify("evaluating")
+    status["evaluation"] = {"status": "pending",
+                            "message": "阶段评价处理中",
+                            "revision": None, "referenceVersion": None}
+    notify("evaluating", copy.deepcopy(status))
     try:
         image = _ensure_image_pose(clip_dir, pose, source, model)
         evaluation = _run_evaluate(pose, image, manifest)
@@ -433,24 +464,51 @@ def run_pipeline(clip_dir: Path, pose: dict, source: Path, model: Path,
     return status
 
 
-def derive_pipeline(clip_dir: Path, stored=None) -> dict:
-    """Pipeline status for display; synthesises one for legacy clips."""
-    if stored:
-        return stored
+def derive_pipeline(clip_dir: Path, stored=None, runtime=None) -> dict:
+    """Pipeline status for display; synthesises one for legacy clips.
+
+    The stored stage is the job's history; ``modelAvailable`` is the
+    runtime now. A historical ``not_configured`` with a model since
+    installed is ``staleNotConfigured`` -- an old job awaiting reanalysis,
+    not a missing model -- and its message says so instead of repeating
+    the original not-installed text.
+    """
     has_seg = (clip_dir / "segmentation.json").is_file()
     has_eval = (clip_dir / "evaluation.json").is_file()
-    return {
-        "stage": "done" if has_eval else "not_configured",
-        "segmentation": {
-            "status": "ready" if has_seg else "none",
-            "message": None if has_seg else "无自动切分记录（历史片段）",
-        },
-        "evaluation": {
-            "status": "ready" if has_eval else "none",
-            "message": None if has_eval else "尚无阶段评价",
-            "revision": None, "referenceVersion": None,
-        },
-    }
+    if stored:
+        status = copy.deepcopy(stored)
+    else:
+        status = {
+            "stage": "done" if has_eval else "not_configured",
+            "segmentation": {
+                "status": "ready" if has_seg else "none",
+                "message": None if has_seg else "无自动切分记录（历史片段）",
+            },
+            "evaluation": {
+                "status": "ready" if has_eval else "none",
+                "message": None if has_eval else "尚无阶段评价",
+                "revision": None, "referenceVersion": None,
+            },
+        }
+    runtime = runtime if runtime is not None else segmenter_runtime()
+    status["modelAvailable"] = runtime["available"]
+    status["modelMessage"] = runtime["message"]
+    stale = status.get("stage") == "not_configured" and runtime["available"]
+    status["staleNotConfigured"] = stale
+    if stale:
+        status.setdefault("segmentation", {})["message"] = (
+            "旧任务状态未更新，模型已就绪，请重新分析" if has_seg
+            else "旧任务尚未切分，模型已就绪，请重新分析")
+    elif status.get("stage") == "evaluating" and has_seg:
+        # This run's segmentation already landed; never inherit an old
+        # not_configured into the evaluating display.
+        seg = status.setdefault("segmentation", {})
+        if seg.get("status") != "ready":
+            seg.update(status="ready", message=None)
+        evaluation = status.setdefault("evaluation", {})
+        if evaluation.get("status") in (None, "none", "not_configured"):
+            evaluation.update(status="pending", message="阶段评价处理中")
+    return status
 
 
 # ------------------------------------------------------- anchor correction

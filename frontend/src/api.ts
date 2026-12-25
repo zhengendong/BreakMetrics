@@ -11,6 +11,11 @@ export type AnalysisStage={
 export type PipelineStage='extracting'|'segmenting'|'evaluating'|'done'|'failed'|'not_configured';
 export type Pipeline={
   stage:PipelineStage;
+  // Runtime now vs this job's recorded history: a historical
+  // not_configured with modelAvailable is staleNotConfigured (old job
+  // awaiting reanalysis), not a missing model.
+  modelAvailable?:boolean;modelMessage?:string|null;
+  staleNotConfigured?:boolean;
   segmentation:{status:string;message:string|null;version?:string|null;
     templateVersion?:string|null;revision?:string;validated?:boolean};
   evaluation:{status:string;message:string|null;revision:string|null;
