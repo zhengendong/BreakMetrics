@@ -1,8 +1,7 @@
 """Experimental v0.2.1 adapter for segmentation.json schema 1.
 
-Use a private, reviewed donor manifest (pose_path relative to manifest, mirror,
-centers, idle_before, idle_after). Do not distribute donor data publicly.
-This adapter maps the frozen decoder/closure logic, not a new trained model.
+Load the published inference feature banks (.npz), or an explicitly selected
+legacy donor manifest. This preserves the frozen decoder/closure logic.
 """
 from pathlib import Path
 import hashlib
@@ -16,11 +15,40 @@ PARAM = Path(__file__).parent / "parameters" / "v0.2.1.json"
 def read(p):
     return json.loads(Path(p).read_text(encoding="utf-8"))
 
+def load_feature_model(path):
+    # Only numeric/string arrays; no pickle, raw source references, or metadata.
+    raw = Path(path).read_bytes()
+    import io
+    with np.load(io.BytesIO(raw), allow_pickle=False) as data:
+        if int(data["schema_version"]) != 1 or str(data["feature_version"]) != "v01-50d":
+            raise ValueError("不支持的自动切分模型格式")
+        if str(data["pose_model_sha256"]) != HEAVY:
+            raise ValueError("自动切分模型非指定 Heavy 权重")
+        n = int(data["bank_count"])
+        if not (2 <= n <= 128):
+            raise ValueError("自动切分模型参考组数量无效")
+        expected = {"schema_version", "feature_version", "pose_model_sha256", "bank_count"}
+        expected.update(k for i in range(n) for k in (f"x{i}", f"y{i}"))
+        if set(data.files) != expected:
+            raise ValueError("自动切分模型字段无效")
+        donors = []
+        for i in range(n):
+            x, y = data[f"x{i}"], data[f"y{i}"]
+            if (x.ndim != 2 or x.shape[1] != 50 or x.shape[0] == 0
+                    or y.shape != (len(x),) or x.dtype != np.float64
+                    or y.dtype.kind not in "iu" or np.any((y < 0) | (y > 6))
+                    or np.isinf(x).any()):
+                raise ValueError("自动切分模型特征无效")
+            donors.append((x, y))
+    return donors, "knn-open-v0.2.1-" + hashlib.sha256(raw).hexdigest()[:12]
+
 def load_donors(template_path):
     if template_path is None:
         from backend.pipeline import NotConfigured
         raise NotConfigured("自动切分模型未安装/未配置（缺少私有训练模板）")
     p = Path(template_path)
+    if p.suffix.lower() == ".npz":
+        return load_feature_model(p)
     items = read(p)
     if not isinstance(items, list) or len(items) < 2:
         raise ValueError("需要至少两名已标注的训练舞者")

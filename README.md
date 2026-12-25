@@ -6,7 +6,7 @@
 
 离线评价流程已完成真实样本试验：9段独立候选视频、119个阶段窗口、251个阶段×指标/坐标的候选观测区间。独立练习素材的两次接圈重复偏差已被发现，并获得用户确认。[实测记录](docs/milestones/mvp-v0.1.0.md) | [参数参考](standards/flare/reference/README.md) | [协作交接与留言](docs/collaboration/HANDOFF.md)
 
-**当前能用**：原视频/2D 骨架同步播放、帧级证据、v0.2.1 实验自动切分（须安装私有模板）、阶段参数评价 v0.1.0-pilot、独立重算评价、修订历史和 AI 建议提示词。**尚未验收**：自动计圈独立盲测、正式总分、Windows 实机端到端和外部 AI 服务调用。参考区间是描述性分布，不是动作合格线。
+**当前能用**：原视频/2D 骨架同步播放、帧级证据、v0.2.1 实验自动切分（仓库自带推理模型）、阶段参数评价 v0.1.0-pilot、独立重算评价、修订历史和 AI 建议提示词。**尚未验收**：自动计圈独立盲测、正式总分、Windows 实机端到端和外部 AI 服务调用。参考区间是描述性分布，不是动作合格线。
 
 ## 项目结构
 
@@ -23,11 +23,11 @@ BreakMetrics/
 │   ├── collaboration/         # 跨 Agent 交接、留言、待验证事项
 │   └── ...                    # 研究历史文档（非正式评分标准）
 ├── tests/                     # 可复现的计算、时间轴及契约测试
-├── models/                    # 本地模型权重，不提交 Git
+├── models/                    # 开源切分推理模型；Heavy权重按需下载
 └── runtime/                   # 私有原视频、同步副本、骨架、样本清单、测试及证据，不提交 Git
 ```
 
-参考素材、个人练习视频及逐帧骨架存于授权私有目录或本地 runtime；公共仓库只同步代码、模板、脱敏统计和文档，禁止提交原始视频、个人身份及凭据。
+参考素材、个人练习视频及逐帧骨架存于授权私有目录或本地 runtime；公共仓库同步代码、开源推理模型、脱敏统计和文档，禁止提交原始视频、原始逐帧骨骼、个人身份及凭据。
 
 ## 本机运行：视频工作台
 
@@ -52,7 +52,7 @@ npm run dev
 
 主链路：导入 → MediaPipe Heavy VIDEO → 版本化四阶段切分 → IMAGE 对照 → 评价 → 回放/可选 AI 建议。
 
-- 默认切分：`research.auto_phase.adapter_v021:segment`，参数 `research/auto_phase/parameters/v0.2.1.json`，需要私有训练模板 `runtime/templates/v0.2.1/manifest.json`（未安装则明确提示未配置）。清单为数组，每条含 `pose_path`（相对清单）、`mirror`、`centers`（零基原始帧）、`idle_before`、`idle_after`；骨架必须为指定 Heavy 权重。旧参考缓存来源元数据不完整，当前实验模板不用于宣称正式验证。任何私有素材、逐帧坐标、模板清单均不得提交公开仓库。
+- 默认切分：`research.auto_phase.adapter_v021:segment`，参数 `research/auto_phase/parameters/v0.2.1.json`，仓库内自带 [开源推理模型](models/segmentation/v0.2.1.npz)。Git 拉取后自动加载，无需再安装训练模板；已有视频可点击「重跑切分和评价」。模型包含无源标识、无原始时间轴的归一化 KNN 特征组及类别，保持 v0.2.1 匹配、FSM/时序解码和闭合逻辑；仍为实验版，未通过独立盲测。运行时可通过 `BREAKMETRICS_SEGMENTER` / `BREAKMETRICS_SEGMENTATION_TEMPLATE` 指定其他模型版本；旧私有清单保留为兼容选项。原始参考素材及逐帧骨骼和模型分离，训练导出工具见 `tools/export_segmentation_model.py`。
 - 切分算法可独立通过 `BREAKMETRICS_SEGMENTER=module:function`、`BREAKMETRICS_SEGMENTATION_TEMPLATE=路径` 切换。
 - 评价默认 `research.evaluate_keyframe:evaluate`、`standards/flare/action-profile.json`、`standards/flare/reference/v0.1.0-pilot.json`；可通过 `BREAKMETRICS_EVALUATOR`、`BREAKMETRICS_EVALUATOR_VERSION`、`BREAKMETRICS_PROFILE`、`BREAKMETRICS_REFERENCE` 独立配置成套的新评价引擎和规则。评价依赖持久化修订号包含骨架、切分、引擎、动作档案、参考内容哈希和实测数据。
 - 工作台提供“重跑切分和评价”与“仅更新评价”两种操作，后者复用已有骨架、时间轴、阶段和 IMAGE 缓存。任何上游失败或评价待重算时，旧结果保留为历史，不可用于当前 AI 建议。

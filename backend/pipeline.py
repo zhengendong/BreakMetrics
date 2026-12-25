@@ -1,6 +1,6 @@
 """Automatic pipeline: pose -> segmentation -> evaluation (pluggable).
 
-Dot's segmentation code/template is not in main yet, so the segmenter is
+The bundled v0.2.1 inference model is the default. The segmenter remains
 an explicit plug-in point, never faked:
 
 - ``BREAKMETRICS_SEGMENTER=module:function`` -- callable
@@ -114,10 +114,13 @@ def load_segmenter(env=None):
     env = os.environ if env is None else env
     spec = (env.get("BREAKMETRICS_SEGMENTER") or "").strip()
     template = (env.get("BREAKMETRICS_SEGMENTATION_TEMPLATE") or "").strip()
-    # Private donor data is never distributed in Git. Install manifest separately.
-    default_template = ROOT / "runtime" / "templates" / "v0.2.1" / "manifest.json"
-    template_path = Path(template) if template else (
-        default_template if use_default and default_template.is_file() else None)
+    # An explicit template takes precedence. A custom segmenter may not need
+    # the built-in model. A legacy local manifest remains a fallback.
+    bundled = ROOT / "models" / "segmentation" / "v0.2.1.npz"
+    legacy = ROOT / "runtime" / "templates" / "v0.2.1" / "manifest.json"
+    template_path = Path(template) if template else None
+    if template_path is None and use_default and not spec:
+        template_path = bundled if bundled.is_file() else (legacy if legacy.is_file() else None)
     if not spec and template_path is not None:
         spec = "research.auto_phase.adapter_v021:segment"
     if not spec:
