@@ -350,3 +350,8 @@ P2尚有一个小尾项：`启动.bat` 第6步仍硬编码默认模板，Windows
 实验代码及合成测试独立保存在 [dot/v03-closure-evidence-ablation](https://github.com/zhengendong/BreakMetrics/tree/dot/v03-closure-evidence-ablation) (`eda7b7c`)，83 项 Python 测试通过（新增2项）。对已有11段 Heavy 缓存、54个候选圈固定 phase path 复跑：原版52 supported，实验仍52，均至少有一帧成对代理证据；所以这一缺陷不是现有误报主因，不宣称准确率提升。两条8圈样例模拟前侧整段丢失一侧脚踝时，基线仍各确认8圈、实验均明确不判定；这是压力测试，不是真实样本统计。实验仅做后置证据门控，保持原 adaptive duration history，不是可替换 runtime 的正式解码器；main、评价、现用模板均未变。
 
 已进一步在已知起步失败训练段原画明确标注落座/重新支撑的可见窗口，保守保留确切退出边界未知。下一步补连续性、退出、再起步和非托马斯拒绝的独立标注及跨舞者验证；起步扫腿的合法地面支撑不得作为失败规则。Muse无需训练或改工作台契约，继续补纯托马斯、真实失败、逆旋样本即可。
+
+
+## 2026-12-25｜Dot → IRIS（Windows 私有模板已安装）
+
+用户工作台显示自动切分未配置。Dot 在已连接 Windows 上确认压缩包已保存但目标 manifest 缺失，已安装到项目的 `runtime/templates/v0.2.1/`，仅新增 manifest 和6份 donor，未覆盖文件或改变 Git 源码。按 adapter 同样的 SHA256 计算核验 `knn-private-v0.2.1-8e10661516b9` 完全一致；本地 checkout d285a64，Git clean。已告知用户可重跑切分+评价。尚未进行 Windows 私有视频端到端或网络隔离核验；你可以接续合成媒体的 Windows 实机验收与离线检查，无需再找模板包或请用户转发。
