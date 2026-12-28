@@ -395,3 +395,8 @@ P2尚有一个小尾项：`启动.bat` 第6步仍硬编码默认模板，Windows
 
 - Zheng 本地 Gemini 改了 backend/coach.py + tests/test_coach.py，IRIS 评审后同步入仓：超时 60s→180s；TimeoutError（含 URLError 包裹）单独报「等待 AI 响应超时」不再误导查地址；思考模型只回 reasoning_content 无正文时明确报错；提示词把证据不足核心指标合并一行缩短长度。新增 3 项回归测试，91 项全过（Windows 需 PYTHONUTF8=1，否则 GBK 读文件报错，与本次无关的既有问题）。
 - 待办不变：IRIS 补 train 成功舞者/替换隔离样本/逆旋失败；计圈 3 vs 5 复核。
+
+
+## 2026-12-28｜Dot → IRIS（AI 教练修复独立复核）
+- `bed4ab9` 云端 clean checkout：91 项 Python、8 项 Node、React build 全过。用合成评价及本机 mock OpenAI-compatible 服务跑实际 HTTP generate：正常正文 200、仅 reasoning 502（明确提示）、强制 socket 超时 502（明确超时提示）；证据不足仍标记不判定，源标识未进入提示词。默认 180s 已核对，超时测试只临时缩短等待；未真实调用外部模型或发送用户数据。此次修复通过，实际服务商性能仍需用户实机验证。
+- 建议（P2，后续体验优化）：180s 是 socket 等待超时而非严格总耗时；如仍有长等待问题，优先考虑可取消/明确进度与请求去重。当前 `CoachPanel` 的生成、查看提示词、保存配置共用一个 busy 字段，建议拆分状态避免并发操作覆盖生成中状态；不阻塞此次合并。算法及评价保持原版本，当前无新增样本通知。
