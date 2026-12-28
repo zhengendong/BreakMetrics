@@ -33,7 +33,8 @@ export function CoachPanel({clipId,hasEvaluation,evaluationRevision,blockedReaso
   const [prompt,setPrompt]=useState<CoachPrompt|null>(null);
   const [advice,setAdvice]=useState('');
   const [adviceRevision,setAdviceRevision]=useState<string|null>(null);
-  const [busy,setBusy]=useState('');
+  const [busy,setBusy]=useState<ReadonlySet<string>>(new Set());
+  const mark=(k:string,on:boolean)=>setBusy(prev=>{const n=new Set(prev);on?n.add(k):n.delete(k);return n;});
   const [err,setErr]=useState('');
   useEffect(()=>{let live=true;
     api.coachConfig().then(c=>{if(!live)return;setCfg(c);
@@ -55,26 +56,26 @@ export function CoachPanel({clipId,hasEvaluation,evaluationRevision,blockedReaso
     if(p&&id!=='custom'){setBaseUrl(p.baseUrl);setModel(p.model);}
   }
   async function save(clearKey=false){
-    setBusy('save');setErr('');
+    mark('save',true);setErr('');
     try{
       const c=await api.saveCoachConfig({provider,baseUrl,model,apiKey,clearKey});
       setCfg(c);setApiKey('');setShowConfig(!c.configured);
       if(!c.configured&&!clearKey)
         setErr('API 地址已更换，旧服务商的 Key 不会复用，请填入新地址对应的 Key 后保存。');
-    }catch(e){fail(e);}finally{setBusy('');}
+    }catch(e){fail(e);}finally{mark('save',false);}
   }
   async function togglePrompt(){
     if(prompt){setPrompt(null);return;}
-    setBusy('prompt');setErr('');
+    mark('prompt',true);setErr('');
     try{setPrompt(await api.coachPrompt(clipId));}
-    catch(e){fail(e);}finally{setBusy('');}
+    catch(e){fail(e);}finally{mark('prompt',false);}
   }
   async function generate(){
     if(!cfg?.configured){setShowConfig(true);
       setErr('尚未配置 AI 接口：先填写 API 地址、模型名和你自己的 API Key 并保存。');return;}
-    setBusy('generate');setErr('');
+    mark('generate',true);setErr('');
     try{const r=await api.coachGenerate(clipId);setAdvice(r.advice);setAdviceRevision(r.evaluationRevision);}
-    catch(e){fail(e);}finally{setBusy('');}
+    catch(e){fail(e);}finally{mark('generate',false);}
   }
   return <section className="box coach">
     <div className="coach-head"><h2>AI 教练建议</h2>
@@ -86,14 +87,15 @@ export function CoachPanel({clipId,hasEvaluation,evaluationRevision,blockedReaso
     {!hasEvaluation&&<p className="empty">当前片段尚无阶段评价参数，评价完成后这里可生成建议。</p>}
     {hasEvaluation&&blockedReason&&<p className="frame-missing" role="status">{blockedReason}，暂不生成建议。</p>}
     <div className="row">
-      <button className="primary" disabled={!hasEvaluation||!!blockedReason||busy==='generate'}
+      <button className="primary" disabled={!hasEvaluation||!!blockedReason||busy.has('generate')}
         onClick={()=>void generate()}>
-        {busy==='generate'?'生成中…':advice?'重新生成建议':'生成建议'}</button>
-      <button disabled={!hasEvaluation||!!blockedReason||busy==='prompt'} onClick={()=>void togglePrompt()}>
+        {busy.has('generate')?'生成中…':advice?'重新生成建议':'生成建议'}</button>
+      <button disabled={!hasEvaluation||!!blockedReason||busy.has('prompt')} onClick={()=>void togglePrompt()}>
         {prompt?'收起提示词':'查看将发送的提示词'}</button>
       <button onClick={()=>setShowConfig(!showConfig)}>
         {showConfig?'收起配置':'接口配置'}</button>
     </div>
+    {busy.has('generate')&&<p className="phase-hint" role="status">正在等待 AI 响应，思考模型可能需要一两分钟；期间可查看提示词或改配置，重复点击生成已禁用。</p>}
     {showConfig&&<div className="coach-config">
       <label>服务商
         <select value={provider} onChange={e=>pickPreset(e.target.value)}>
@@ -110,9 +112,9 @@ export function CoachPanel({clipId,hasEvaluation,evaluationRevision,blockedReaso
           placeholder={cfg?.keyMasked?'已保存 '+cfg.keyMasked+'，留空不修改':'sk-…'}
           onChange={e=>setApiKey(e.target.value)}/></label>
       <div className="row">
-        <button className="primary" disabled={busy==='save'}
-          onClick={()=>void save()}>{busy==='save'?'保存中…':'保存配置'}</button>
-        {cfg?.keyMasked&&<button disabled={busy==='save'}
+        <button className="primary" disabled={busy.has('save')}
+          onClick={()=>void save()}>{busy.has('save')?'保存中…':'保存配置'}</button>
+        {cfg?.keyMasked&&<button disabled={busy.has('save')}
           onClick={()=>void save(true)}>清除已保存的 Key</button>}
       </div>
       {cfg?.source==='env'&&<p className="phase-hint">当前配置来自环境变量，界面保存的配置会被环境变量覆盖。</p>}
