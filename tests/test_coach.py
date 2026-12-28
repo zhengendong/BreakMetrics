@@ -119,6 +119,37 @@ class GenerateTests(unittest.TestCase):
         self.assertIn("401", str(ctx.exception))
         self.assertNotIn("sk-test", str(ctx.exception))
 
+    def test_timeout_error_reports_timeout_clearly(self):
+        def opener(req):
+            raise TimeoutError("The read operation timed out")
+        with self.assertRaises(coach.CoachError) as ctx:
+            coach.generate(self.CFG, [{"role": "user", "content": "x"}], opener)
+        self.assertIn("超时", str(ctx.exception))
+        self.assertNotIn("检查 API 地址", str(ctx.exception))
+
+    def test_urlerror_wrapping_timeout_reports_timeout(self):
+        def opener(req):
+            raise error.URLError(TimeoutError("timed out"))
+        with self.assertRaises(coach.CoachError) as ctx:
+            coach.generate(self.CFG, [{"role": "user", "content": "x"}], opener)
+        self.assertIn("超时", str(ctx.exception))
+
+    def test_reasoning_only_empty_content_explains_reason(self):
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def opener(req):
+            return Resp(json.dumps(
+                {"choices": [{"message": {"content": "", "reasoning_content": "thinking"}}]}
+            ).encode())
+        with self.assertRaises(coach.CoachError) as ctx:
+            coach.generate(self.CFG, [{"role": "user", "content": "x"}], opener)
+        self.assertIn("思考过程", str(ctx.exception))
+
 
 class RepeatedDeviationTests(unittest.TestCase):
     def _segments(self, specs):

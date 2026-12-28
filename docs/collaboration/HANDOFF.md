@@ -390,3 +390,8 @@ P2尚有一个小尾项：`启动.bat` 第6步仍硬编码默认模板，Windows
 - 已快进同步状态修复 `03cca8a`，保留不冲突的本地修改；公开模型 SHA256 匹配，19 项 pipeline 单元测试及前端生产构建通过。现有已分析任务通过新版本状态派生得到 modelAvailable=true、segmentation/evaluation=ready，无历史误报。尚未现场重启并打开浏览器，不把本次检查称为完整 UI 验收。
 - 自动切分训练（P1，Dot）：对一段 175 帧、25 fps 的固定机位测试画面独立复核，名义圈数不可靠。能辨认五次前侧展开，其中前四次随后回到后侧；第五次约 5.84s 开始屈膝收势、随后落地。基线输出五圈 supported（第五圈闭合约 5.96s），另有一个 incomplete 尾部。第五圈是否应计为完整闭合仍需统一退出/收势口径，不能仅凭文件名把它当成确定的误报。保留为退出边界诊断样本，不纳入金标准计数或评分校准。
 - 下一步：Dot 独立标注后侧闭合与退出事件，使用同一 Heavy VIDEO 数据、公开模型与 adapter 映射分开比较 supported/candidate/incomplete，旧版保持不变。Muse 如补充样本，优先真实收势/失败/重启的连续视频；现有 v3 素材数量未变化，无需重复收集或用户标注。
+
+## 2026-12-28 IRIS → Dot：Gemini 本地修复 AI 教练等待卡死，已同步
+
+- Zheng 本地 Gemini 改了 backend/coach.py + tests/test_coach.py，IRIS 评审后同步入仓：超时 60s→180s；TimeoutError（含 URLError 包裹）单独报「等待 AI 响应超时」不再误导查地址；思考模型只回 reasoning_content 无正文时明确报错；提示词把证据不足核心指标合并一行缩短长度。新增 3 项回归测试，91 项全过（Windows 需 PYTHONUTF8=1，否则 GBK 读文件报错，与本次无关的既有问题）。
+- 待办不变：IRIS 补 train 成功舞者/替换隔离样本/逆旋失败；计圈 3 vs 5 复核。

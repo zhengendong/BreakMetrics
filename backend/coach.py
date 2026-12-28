@@ -18,7 +18,7 @@ CONFIG_NAME = "ai-coach-config.json"
 ENV_KEY = "BREAKMETRICS_AI_API_KEY"
 ENV_BASE = "BREAKMETRICS_AI_BASE_URL"
 ENV_MODEL = "BREAKMETRICS_AI_MODEL"
-TIMEOUT_S = 60
+TIMEOUT_S = 180
 
 SYSTEM_PROMPT = (
     "你是 Breaking 托马斯（Thomas Flare）训练教练助手。你只能解读用户给出的"
@@ -209,7 +209,15 @@ def build_messages(evaluation: dict) -> list:
             f"可判 {counts['inside'] + counts['below'] + counts['above']} 项，"
             f"其中偏出 {counts['below'] + counts['above']} 项，"
             f"证据不足 {counts['unavailable']} 项")
-        lines += [_metric_line(m) for m in seg["metrics"] if m["core"]]
+        core_metrics = [m for m in seg["metrics"] if m["core"]]
+        unavailable_labels = []
+        for m in core_metrics:
+            if m["deviation"] == "unavailable" or m["value"] is None or not m["reference"]:
+                unavailable_labels.append(m["label"])
+            else:
+                lines.append(_metric_line(m))
+        if unavailable_labels:
+            lines.append("  - 以下核心指标证据不足，不判定：" + "、".join(unavailable_labels))
         extra = [m for m in seg["metrics"]
                  if not m["core"] and m["deviation"] in ("below", "above")]
         if extra:
@@ -260,14 +268,25 @@ def generate(cfg: dict, messages: list, opener=None) -> str:
         detail = str(detail).replace(cfg["apiKey"], "…")[:200]
         hint = "（多为 API Key 无效或模型名不对）" if e.code in (401, 403, 404) else ""
         raise CoachError(f"AI 接口返回 {e.code}{hint}：{detail}".rstrip("："))
-    except (error.URLError, TimeoutError, OSError) as e:
+    except TimeoutError:
+        raise CoachError(
+            f"等待 AI 响应超时（超过 {TIMEOUT_S} 秒）；可能是提示词较长或思考模型响应较慢，可重试或改用响应更快的模型")
+    except error.URLError as e:
+        if isinstance(e.reason, TimeoutError):
+            raise CoachError(
+                f"等待 AI 响应超时（超过 {TIMEOUT_S} 秒）；可能是提示词较长或思考模型响应较慢，可重试或改用响应更快的模型")
+        raise CoachError(f"连接 AI 接口失败（{type(e).__name__}），请检查 API 地址和网络后重试")
+    except OSError as e:
         raise CoachError(f"连接 AI 接口失败（{type(e).__name__}），请检查 API 地址和网络后重试")
     except ValueError:
         raise CoachError("AI 接口返回了无法解析的内容")
     try:
-        content = payload["choices"][0]["message"]["content"].strip()
+        message = payload["choices"][0]["message"]
+        content = (message.get("content") or "").strip()
     except (KeyError, IndexError, TypeError, AttributeError):
         raise CoachError("AI 接口返回格式不符合 OpenAI 兼容协议")
     if not content:
+        if isinstance(message, dict) and message.get("reasoning_content"):
+            raise CoachError("AI 仅返回了思考过程而未输出正文建议，请重试或换用其他模型")
         raise CoachError("AI 返回了空建议，请重新生成")
     return content
