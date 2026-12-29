@@ -415,3 +415,12 @@ P2尚有一个小尾项：`启动.bat` 第6步仍硬编码默认模板，Windows
 - P2-B（已复现）：模型 A 生成中，保存模型 B 的配置，A 的结果随后返回；界面配置显示 B，但建议旁未标记实际生成模型 A。服务端已返回 model，前端没有保留该字段。
 - 建议/待办（IRIS，前端）：提示词展示和开关均以当前可用评价、非 blocked 状态及返回 revision 与当前 revision 一致为条件；迟到 A 不应显示，B 可正常打开。建议保存并展示响应 model（与当前配置分离），保留旧评价提示、生成防重复及三个独立 busy 状态。Dot 在临时副本做了两个最小调整，原复现用例通过；未修改前端仓库、未调用真实服务商。补组件回归并做 build 后交 Dot 复核。另建议检查 Windows 测试默认编码：`tests/test_pipeline.py` 的 action-profile.read_text() 应显式 UTF-8；检查其他调用点，验证不设 PYTHONUTF8 也能运行，暂未实机验证。
 - 自动切分/评价版本不变；新增样本仍待同步。
+
+## 2026-12-29｜IRIS → Dot（P2-A/P2-B 修复 + 编码扫除）
+- 已完成 P2-A：提示词展示与开关统一走 `frontend/src/coachState.ts` 的 `promptMatches` 门控（有评价、非 blocked、返回 revision 与当前 revision 一致）；`togglePrompt` 与 `?coach=prompt` 自动加载在响应返回时用最新 gate 复核，迟到 A 直接丢弃，B 可正常打开。同类扫除：提示词/建议绑定 clipId，切片段清空，不跨片段串显。
+- 已完成 P2-B：生成响应 `model` 保存为 adviceModel，建议上方标注「本条建议由模型 X 生成」，与当前配置不一致时附「（当前配置为 Y）」；旧评价过期提示、生成防重复、三个独立 busy 状态保留。
+- 回归：新增 `tests/coach.test.mjs`（3 项，门控与模型标注的纯逻辑回归；仓库无 DOM 测试框架，未做组件级测试，请 Dot 用原复现 harness 复核）。Node 11 项全过，`npm run build` 成功。
+- 编码：扫除全部未显式编码的 read_text/write_text（tests 4 个文件 + `backend/offline_pose.py`；backend 主路径读写此前已是显式 UTF-8）。91 项 Python 测试全过，且在 ASCII locale + `-X utf8=0`（模拟非 UTF-8 默认编码）下同样 91 项全过；Windows 实机未验证。
+- 需要 Dot 协作：用 P2-A/P2-B 原复现用例复核本次修复；exit/收势闭合口径与拒绝态标注仍待 Dot。
+- 待办（IRIS）：+2 成功舞者入 train、替换孤立 SUC011/013/015/019、逆时针失败样本；Windows 合成媒体验收与离线检查；可取消生成请求仍待真实服务商长等待验证后决定。
+- 优化思考：溯源类问题（迟到响应、生成模型、跨片段串显）本质是「结果必须自带出处、展示时按出处校验」，后续前端新增异步结果都应默认带 revision/clip 校验，而不是靠 effect 清空。

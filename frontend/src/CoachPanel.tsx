@@ -1,5 +1,6 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {api,type CoachConfig,type CoachPrompt} from './api';
+import {adviceModelNote,promptMatches} from './coachState';
 
 // AI coach window: the model only interprets measured structured
 // parameters packed by the backend; it never measures or scores.
@@ -30,9 +31,17 @@ export function CoachPanel({clipId,hasEvaluation,evaluationRevision,blockedReaso
   const [model,setModel]=useState(PRESETS[1].model);
   const [apiKey,setApiKey]=useState('');
   const [showConfig,setShowConfig]=useState(false);
-  const [prompt,setPrompt]=useState<CoachPrompt|null>(null);
+  const [prompt,setPrompt]=useState<{clipId:string;data:CoachPrompt}|null>(null);
   const [advice,setAdvice]=useState('');
   const [adviceRevision,setAdviceRevision]=useState<string|null>(null);
+  const [adviceModel,setAdviceModel]=useState<string|null>(null);
+  // Latest gate for async callbacks: a prompt response that arrives
+  // after the evaluation changed must be dropped, not displayed.
+  const gateRef=useRef({clipId,hasEvaluation,blockedReason,evaluationRevision});
+  gateRef.current={clipId,hasEvaluation,blockedReason,evaluationRevision};
+  const visiblePrompt=prompt&&prompt.clipId===clipId
+    &&promptMatches(prompt.data,{hasEvaluation,blockedReason,evaluationRevision})
+    ?prompt.data:null;
   const [busy,setBusy]=useState<ReadonlySet<string>>(new Set());
   const mark=(k:string,on:boolean)=>setBusy(prev=>{const n=new Set(prev);on?n.add(k):n.delete(k);return n;});
   const [err,setErr]=useState('');
@@ -44,9 +53,14 @@ export function CoachPanel({clipId,hasEvaluation,evaluationRevision,blockedReaso
       setShowConfig(!c.configured);
     }).catch(()=>{});
     if(new URLSearchParams(location.search).get('coach')==='prompt')
-      api.coachPrompt(clipId).then(p=>{if(live)setPrompt(p)}).catch(()=>{});
+      api.coachPrompt(clipId).then(p=>{
+        if(live&&gateRef.current.clipId===clipId&&promptMatches(p,gateRef.current))
+          setPrompt({clipId,data:p});
+      }).catch(()=>{});
     return()=>{live=false};
   },[clipId]);
+  // Prompt/advice belong to one clip; never carry them across clips.
+  useEffect(()=>{setPrompt(null);setAdvice('');setAdviceRevision(null);setAdviceModel(null);},[clipId]);
   const adviceStale=!!advice&&adviceRevision!==evaluationRevision;
   useEffect(()=>{setPrompt(null);},[evaluationRevision]);
   const fail=(e:unknown)=>setErr(e instanceof Error?e.message:'操作失败');
@@ -65,16 +79,21 @@ export function CoachPanel({clipId,hasEvaluation,evaluationRevision,blockedReaso
     }catch(e){fail(e);}finally{mark('save',false);}
   }
   async function togglePrompt(){
-    if(prompt){setPrompt(null);return;}
+    if(visiblePrompt){setPrompt(null);return;}
     mark('prompt',true);setErr('');
-    try{setPrompt(await api.coachPrompt(clipId));}
-    catch(e){fail(e);}finally{mark('prompt',false);}
+    try{
+      const p=await api.coachPrompt(clipId);
+      // Drop late responses for a superseded evaluation/clip (P2-A).
+      if(gateRef.current.clipId===clipId&&promptMatches(p,gateRef.current))
+        setPrompt({clipId,data:p});
+    }catch(e){fail(e);}finally{mark('prompt',false);}
   }
   async function generate(){
     if(!cfg?.configured){setShowConfig(true);
       setErr('尚未配置 AI 接口：先填写 API 地址、模型名和你自己的 API Key 并保存。');return;}
     mark('generate',true);setErr('');
-    try{const r=await api.coachGenerate(clipId);setAdvice(r.advice);setAdviceRevision(r.evaluationRevision);}
+    try{const r=await api.coachGenerate(clipId);setAdvice(r.advice);
+      setAdviceRevision(r.evaluationRevision);setAdviceModel(r.model);}
     catch(e){fail(e);}finally{mark('generate',false);}
   }
   return <section className="box coach">
@@ -91,7 +110,7 @@ export function CoachPanel({clipId,hasEvaluation,evaluationRevision,blockedReaso
         onClick={()=>void generate()}>
         {busy.has('generate')?'生成中…':advice?'重新生成建议':'生成建议'}</button>
       <button disabled={!hasEvaluation||!!blockedReason||busy.has('prompt')} onClick={()=>void togglePrompt()}>
-        {prompt?'收起提示词':'查看将发送的提示词'}</button>
+        {visiblePrompt?'收起提示词':'查看将发送的提示词'}</button>
       <button onClick={()=>setShowConfig(!showConfig)}>
         {showConfig?'收起配置':'接口配置'}</button>
     </div>
@@ -123,10 +142,11 @@ export function CoachPanel({clipId,hasEvaluation,evaluationRevision,blockedReaso
     {advice&&<div className={adviceStale?'advice-stale':''}>
       {adviceStale&&<p className="frame-missing" role="status">以下建议基于上一版评价数据，
         锚点修正/重新分析后已过期，请重新生成。</p>}
+      <p className="phase-hint">{adviceModelNote(adviceModel,cfg?.configured?cfg.model:null)}</p>
       <Advice text={advice}/></div>}
-    {prompt&&<div className="coach-prompt">
-      <p className="phase-hint">{prompt.note}</p>
-      {prompt.messages.map((m,i)=><div key={i}>
+    {visiblePrompt&&<div className="coach-prompt">
+      <p className="phase-hint">{visiblePrompt.note}</p>
+      {visiblePrompt.messages.map((m,i)=><div key={i}>
         <b>{m.role==='system'?'系统提示':'参数打包'}</b><pre>{m.content}</pre></div>)}
     </div>}
   </section>;

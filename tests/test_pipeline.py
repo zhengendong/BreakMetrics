@@ -8,7 +8,7 @@ from backend import pipeline
 
 ROOT = Path(__file__).resolve().parents[1]
 HEAVY = json.loads((ROOT / "standards/flare/action-profile.json")
-                   .read_text())["pose_model"]["weights_sha256"]
+                   .read_text(encoding="utf-8"))["pose_model"]["weights_sha256"]
 
 
 def make_pose(n=40):
@@ -67,7 +67,7 @@ def make_segmentation(pose, validated=False):
 def write_image_pose(clip_dir, pose):
     image = copy.deepcopy(pose)
     image["pose_model"] = {**pose["pose_model"], "running_mode": "IMAGE"}
-    (clip_dir / "image_pose.json").write_text(json.dumps(image))
+    (clip_dir / "image_pose.json").write_text(json.dumps(image), encoding="utf-8")
 
 
 class SegmenterConfigTests(unittest.TestCase):
@@ -128,7 +128,7 @@ class StaleJobStateTests(unittest.TestCase):
                          pipeline.NOT_CONFIGURED_MESSAGE)
 
     def test_evaluating_never_inherits_old_not_configured(self):
-        (self.clip / "segmentation.json").write_text("{}")
+        (self.clip / "segmentation.json").write_text("{}", encoding="utf-8")
         stored = {**self.stored, "stage": "evaluating"}
         status = pipeline.derive_pipeline(
             self.clip, stored,
@@ -215,7 +215,7 @@ class PipelineRunTests(unittest.TestCase):
                                      segmenter=segmenter)
 
     def test_not_configured_keeps_existing_artifacts(self):
-        (self.clip / "evaluation.json").write_text('{"keep": true}')
+        (self.clip / "evaluation.json").write_text('{"keep": true}', encoding="utf-8")
         status = pipeline.run_pipeline(self.clip, self.pose,
                                        self.clip / "input",
                                        self.clip / "model.task")
@@ -224,7 +224,7 @@ class PipelineRunTests(unittest.TestCase):
             self.assertIn("未安装/未配置",
                           status["segmentation"]["message"])
             self.assertEqual(json.loads(
-                (self.clip / "evaluation.json").read_text()), {"keep": True})
+                (self.clip / "evaluation.json").read_text(encoding="utf-8")), {"keep": True})
             self.assertFalse((self.clip / "segmentation.json").exists())
 
     def test_full_pipeline_writes_segmentation_and_evaluation(self):
@@ -233,7 +233,7 @@ class PipelineRunTests(unittest.TestCase):
         self.assertEqual(status["stage"], "done")
         self.assertEqual(status["segmentation"]["status"], "ready")
         self.assertEqual(status["evaluation"]["status"], "ready")
-        evaluation = json.loads((self.clip / "evaluation.json").read_text())
+        evaluation = json.loads((self.clip / "evaluation.json").read_text(encoding="utf-8"))
         self.assertIsNone(evaluation["score"])
         self.assertEqual(evaluation["anchor_source"],
                          "automatic_experimental")
@@ -245,14 +245,14 @@ class PipelineRunTests(unittest.TestCase):
         self.assertNotIn("s6", ids)  # incomplete cycle excluded
 
     def test_segmenter_failure_keeps_pose_artifacts(self):
-        (self.clip / "evaluation.json").write_text('{"keep": true}')
+        (self.clip / "evaluation.json").write_text('{"keep": true}', encoding="utf-8")
 
         def boom(pose, tpl):
             raise RuntimeError("template corrupt")
         status = self.run_pipe(boom)
         self.assertEqual(status["stage"], "failed")
         self.assertEqual(json.loads(
-            (self.clip / "evaluation.json").read_text()), {"keep": True})
+            (self.clip / "evaluation.json").read_text(encoding="utf-8")), {"keep": True})
 
     def test_invalid_segmentation_rejected_not_written(self):
         status = self.run_pipe(lambda pose, tpl: {"schemaVersion": 99})
@@ -271,7 +271,7 @@ class AnchorCorrectionTests(unittest.TestCase):
                               self.clip / "model.task",
                               segmenter=lambda p, t: copy.deepcopy(seg))
         self.evaluation = json.loads(
-            (self.clip / "evaluation.json").read_text())
+            (self.clip / "evaluation.json").read_text(encoding="utf-8"))
 
     def tearDown(self):
         self.tmp.cleanup()

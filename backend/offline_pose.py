@@ -64,9 +64,9 @@ def _run(mode, source, model, roi, *, proxy=None, video_pose=None, progress=None
                    "output": str(tmp / "output.json")}
         if video_pose is not None:
             request["video_pose"] = str(tmp / "video_pose.json")
-            (tmp / "video_pose.json").write_text(json.dumps(video_pose))
+            (tmp / "video_pose.json").write_text(json.dumps(video_pose), encoding="utf-8")
         req = tmp / "request.json"
-        req.write_text(json.dumps(request))
+        req.write_text(json.dumps(request), encoding="utf-8")
         # No inherited network descriptors; only local files and progress pipe.
         child = subprocess.Popen([sys.executable, "-m", "backend.offline_pose", str(req)],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -78,7 +78,7 @@ def _run(mode, source, model, roi, *, proxy=None, video_pose=None, progress=None
                     progress(count, total)
             if child.wait() or not (tmp / "output.json").exists():
                 raise RuntimeError("离线骨架工作进程未成功完成，未回退至联网推理")
-            return json.loads((tmp / "output.json").read_text())
+            return json.loads((tmp / "output.json").read_text(encoding="utf-8"))
         finally:
             if child.poll() is None:
                 child.terminate()
@@ -95,19 +95,19 @@ def main():
     if len(sys.argv) == 2 and sys.argv[1] == "--self-test":
         print("kernel network guard verified", flush=True)
         return
-    request = json.loads(Path(sys.argv[1]).read_text())
+    request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     from . import pose
     source, model = Path(request["source"]), Path(request["model"])
     if request["mode"] == "VIDEO":
         result = pose.process(source, Path(request["proxy"]), model, request["roi"],
                               lambda n,t: print("progress "+json.dumps([n,t]), flush=True))
     elif request["mode"] == "IMAGE":
-        result = pose.extract_image_pose(source, json.loads(Path(request["video_pose"]).read_text()),
+        result = pose.extract_image_pose(source, json.loads(Path(request["video_pose"]).read_text(encoding="utf-8")),
                                          model, request["roi"])
     else:
         raise ValueError("Unknown pose mode")
     result["network_isolation"] = "linux-seccomp-deny-network-v1"
-    Path(request["output"]).write_text(json.dumps(result, allow_nan=False))
+    Path(request["output"]).write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
 
 if __name__ == "__main__":
     main()

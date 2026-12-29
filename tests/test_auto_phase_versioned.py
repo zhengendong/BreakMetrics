@@ -4,7 +4,7 @@ from unittest.mock import patch
 import numpy as np
 from research.auto_phase import v01_rebuilt, v02_closure, v021_closure
 BASE=Path(__file__).resolve().parents[1]/'research'/'auto_phase'/'parameters'
-def config(s):return json.loads((BASE/f'{s}.json').read_text())
+def config(s):return json.loads((BASE/f'{s}.json').read_text(encoding="utf-8"))
 def pose(n=160):return {'width':640,'height':480,'frames':[[i*3000,None] for i in range(n)]}
 def evidence(data,vis):
  n=len(data['frames']);return np.ones(n,dtype=bool),np.full(n,1.5),np.full(n,.8)

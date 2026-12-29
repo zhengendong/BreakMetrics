@@ -5,8 +5,8 @@ from research.extract_heavy_pair import parse_roi
 ROOT=Path(__file__).resolve().parents[1]
 class EvaluateTests(unittest.TestCase):
     def setUp(self):
-        self.p=json.loads((ROOT/"standards/flare/action-profile.json").read_text())
-        self.r=json.loads((ROOT/"standards/flare/reference/v0.1.0-pilot.json").read_text())
+        self.p=json.loads((ROOT/"standards/flare/action-profile.json").read_text(encoding="utf-8"))
+        self.r=json.loads((ROOT/"standards/flare/reference/v0.1.0-pilot.json").read_text(encoding="utf-8"))
         pts=[[.5,.5,1.]for _ in range(33)]
         for k,x,y in [(11,.3,.3),(12,.6,.3),(23,.3,.5),(25,.3,.6),(27,.3,.8),(24,.6,.5),(26,.6,.6),(28,.6,.8)]:pts[k]=[x,y,1.]
         self.a={"width":100,"height":100,"timebase":90000,"frames":[[i*3000,pts]for i in range(10)],"clip_sha256":"example_not_real_video","pose_model":{"sha256":self.p["pose_model"]["weights_sha256"],"running_mode":"VIDEO"}}
